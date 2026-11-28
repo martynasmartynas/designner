@@ -6,22 +6,17 @@ import {
   ArrowUpRight,
   BookOpen,
   Bot,
-  Boxes,
   Building2,
   Check,
   ChevronsUpDown,
   Database,
   FilePlus2,
-  FileText,
-  Folder,
   HelpCircle,
   History,
   KeyRound,
-  ListTree,
   Loader2,
   MessageCircle,
   MoreHorizontal,
-  PanelLeft,
   Plus,
   Send,
   ShieldCheck,
@@ -36,7 +31,6 @@ import {
 } from "../GeminiKeyStore";
 import { DeleteBrandButton } from "../DeleteBrandButton";
 import { BrandBookTab } from "./BrandBookTab";
-import { ComponentsTab } from "./ComponentsTab";
 import { RulesGovernanceTab } from "./RulesGovernanceTab";
 import { PlaygroundVerifyTab } from "./PlaygroundVerifyTab";
 import { AgentDeliveryTab } from "./AgentDeliveryTab";
@@ -50,20 +44,11 @@ interface StudioWorkspaceProps {
 
 type StudioTab =
   | "book"
-  | "components"
   | "queue"
   | "rules"
   | "versions"
   | "playground"
   | "delivery";
-
-interface TreeNode {
-  id: string;
-  folder: string;
-  label: string;
-  tab: StudioTab;
-  contextSlug?: string | null;
-}
 
 const COACH_QUICK_PROMPTS = [
   "Ban the word 'synergy'",
@@ -78,14 +63,12 @@ export function StudioWorkspace({
   const [workspace, setWorkspace] =
     useState<FullBrandWorkspace>(initialWorkspace);
   const [activeTab, setActiveTab] = useState<StudioTab>("book");
-  const [activeNodeId, setActiveNodeId] = useState<string>("point-of-view");
   const [activeContextSlug, setActiveContextSlug] = useState<string | null>(
     null
   );
   const [saving, setSaving] = useState(false);
 
   // Shell chrome UI state
-  const [showStructure, setShowStructure] = useState(true);
   const [showBrandSwitcher, setShowBrandSwitcher] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showCoachBar, setShowCoachBar] = useState(false);
@@ -181,154 +164,11 @@ export function StudioWorkspace({
     void handlePatchBrand({ action: "update_brand", mode });
   };
 
-  const treeGroups: Array<{ folder: string; items: TreeNode[] }> = [
-    {
-      folder: "Brand Book",
-      items: [
-        {
-          id: "point-of-view",
-          folder: "brand-book",
-          label: "point-of-view-and-tensions.md",
-          tab: "book",
-        },
-        {
-          id: "color-proportions",
-          folder: "brand-book",
-          label: "color-proportions.md",
-          tab: "book",
-        },
-        {
-          id: "typography-motion",
-          folder: "brand-book",
-          label: "typography-and-motion.md",
-          tab: "book",
-        },
-        {
-          id: "tone-of-voice",
-          folder: "brand-book",
-          label: "tone-of-voice.md",
-          tab: "book",
-        },
-        {
-          id: "logos-assets",
-          folder: "brand-book",
-          label: "logos-and-guardrails.md",
-          tab: "book",
-        },
-        {
-          id: "exemplars",
-          folder: "brand-book",
-          label: "exemplars-and-antipatterns.md",
-          tab: "book",
-        },
-        ...(workspace.ingestionCandidates.length > 0
-          ? [
-              {
-                id: "provenance",
-                folder: "brand-book",
-                label: "ingestion-provenance.md",
-                tab: "book" as StudioTab,
-              },
-            ]
-          : []),
-      ],
-    },
-    {
-      folder: "System & Governance",
-      items: [
-        {
-          id: "components-registry",
-          folder: "components",
-          label: "components-code-connect.json",
-          tab: "components",
-        },
-        {
-          id: "rules-registry",
-          folder: "governance",
-          label: "rules-registry.md",
-          tab: "rules",
-        },
-        {
-          id: "review-queue",
-          folder: "governance",
-          label: "review-queue.md",
-          tab: "queue",
-        },
-        {
-          id: "verify-lab",
-          folder: "governance",
-          label: "before-after-lab.md",
-          tab: "playground",
-        },
-        {
-          id: "changelog",
-          folder: "governance",
-          label: "changelog.md",
-          tab: "versions",
-        },
-      ],
-    },
-    {
-      folder: "Contexts",
-      items: [
-        {
-          id: "ctx-root",
-          folder: "contexts",
-          label: "canonical-root.md",
-          tab: activeTab === "delivery" ? "delivery" : "book",
-          contextSlug: null,
-        },
-        ...workspace.contexts.map((ctx) => ({
-          id: `ctx-${ctx.slug}`,
-          folder: "contexts",
-          label: `${ctx.slug}.md`,
-          tab: activeTab === "delivery" ? ("delivery" as StudioTab) : ("book" as StudioTab),
-          contextSlug: ctx.slug,
-        })),
-      ],
-    },
-    {
-      folder: "Delivery & MCP",
-      items: [
-        {
-          id: "skill-md",
-          folder: "delivery",
-          label: "SKILL.md",
-          tab: "delivery",
-        },
-        {
-          id: "tokens-css",
-          folder: "delivery",
-          label: "tokens.css",
-          tab: "delivery",
-        },
-        {
-          id: "tokens-json",
-          folder: "delivery",
-          label: "tokens.json",
-          tab: "delivery",
-        },
-        {
-          id: "mcp-config",
-          folder: "delivery",
-          label: "mcp-server.json",
-          tab: "delivery",
-        },
-      ],
-    },
-  ];
-
-  const activeNode =
-    treeGroups.flatMap((g) => g.items).find((i) => i.id === activeNodeId) ?? {
-      folder: workspace.brand.slug,
-      label: "brand-book.md",
-    };
-
   const tabBreadcrumb =
-    activeTab === "book" || activeTab === "delivery"
-      ? { folder: activeNode.folder, file: activeNode.label }
-      : activeTab === "components"
-        ? { folder: "components", file: "components-code-connect.json" }
+    activeTab === "book"
+      ? { folder: workspace.brand.slug, file: "brand-book.md" }
+      : activeTab === "delivery"
+        ? { folder: "delivery", file: "SKILL.md" }
         : activeTab === "queue"
           ? { folder: "governance", file: "review-queue.md" }
           : activeTab === "rules"
@@ -360,15 +200,6 @@ export function StudioWorkspace({
                 {workspace.brand.name}
               </span>
               <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[#8E8E98]" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowStructure((v) => !v)}
-              title={showStructure ? "Hide structure panel" : "Show structure panel"}
-              className="rounded-md p-1.5 text-[#8E8E98] transition-colors hover:bg-[#EFEFF2] hover:text-[#111113]"
-            >
-              <PanelLeft className="h-4 w-4" />
             </button>
 
             {showBrandSwitcher && (
@@ -426,10 +257,7 @@ export function StudioWorkspace({
           <nav className="mt-1 space-y-0.5 px-2.5">
             <button
               type="button"
-              onClick={() => {
-                setActiveTab("book");
-                setActiveNodeId("point-of-view");
-              }}
+              onClick={() => setActiveTab("book")}
               className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                 activeTab === "book"
                   ? "bg-[#ECECEF] font-medium text-[#111113]"
@@ -444,31 +272,7 @@ export function StudioWorkspace({
 
             <button
               type="button"
-              onClick={() => {
-                setActiveTab("components");
-                setActiveNodeId("components-registry");
-              }}
-              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
-                activeTab === "components"
-                  ? "bg-[#ECECEF] font-medium text-[#111113]"
-                  : "text-[#5C5C66] hover:bg-[#F2F2F5] hover:text-[#111113]"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Boxes className="h-4 w-4 stroke-[1.75]" />
-                <span>Components</span>
-              </span>
-              <span className="text-[11px] text-[#8E8E98]">
-                {(workspace.components ?? []).length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("queue");
-                setActiveNodeId("review-queue");
-              }}
+              onClick={() => setActiveTab("queue")}
               className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                 activeTab === "queue"
                   ? "bg-[#ECECEF] font-medium text-[#111113]"
@@ -488,10 +292,7 @@ export function StudioWorkspace({
 
             <button
               type="button"
-              onClick={() => {
-                setActiveTab("rules");
-                setActiveNodeId("rules-registry");
-              }}
+              onClick={() => setActiveTab("rules")}
               className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                 activeTab === "rules"
                   ? "bg-[#ECECEF] font-medium text-[#111113]"
@@ -509,10 +310,7 @@ export function StudioWorkspace({
 
             <button
               type="button"
-              onClick={() => {
-                setActiveTab("versions");
-                setActiveNodeId("changelog");
-              }}
+              onClick={() => setActiveTab("versions")}
               className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                 activeTab === "versions"
                   ? "bg-[#ECECEF] font-medium text-[#111113]"
@@ -530,10 +328,7 @@ export function StudioWorkspace({
 
             <button
               type="button"
-              onClick={() => {
-                setActiveTab("playground");
-                setActiveNodeId("verify-lab");
-              }}
+              onClick={() => setActiveTab("playground")}
               className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                 activeTab === "playground"
                   ? "bg-[#ECECEF] font-medium text-[#111113]"
@@ -548,10 +343,7 @@ export function StudioWorkspace({
 
             <button
               type="button"
-              onClick={() => {
-                setActiveTab("delivery");
-                setActiveNodeId("skill-md");
-              }}
+              onClick={() => setActiveTab("delivery")}
               className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                 activeTab === "delivery"
                   ? "bg-[#ECECEF] font-medium text-[#111113]"
@@ -617,58 +409,7 @@ export function StudioWorkspace({
         </div>
       </aside>
 
-      {/* 2. Middle Structure Tree Pane */}
-      {showStructure && (
-        <aside className="hidden w-[256px] shrink-0 flex-col justify-between border-r border-[#EBEBEF] bg-white lg:flex">
-          <div className="flex h-12 items-center gap-2 px-4 text-[13px] font-medium text-[#6E6E77]">
-            <ListTree className="h-4 w-4 text-[#8E8E98]" />
-            <span>Structure</span>
-          </div>
-
-          <div className="flex-1 space-y-3 overflow-y-auto px-2.5 pb-4">
-            {treeGroups.map((group) => (
-              <div key={group.folder}>
-                <div className="flex items-center gap-2 px-2 py-1 text-[13px] font-medium text-[#3F3F46]">
-                  <Folder className="h-3.5 w-3.5 text-[#8E8E98]" />
-                  <span>{group.folder}</span>
-                </div>
-                <div className="mt-0.5 space-y-0.5 pl-3">
-                  {group.items.map((item) => {
-                    const isContextItem = item.contextSlug !== undefined;
-                    const isActive = isContextItem
-                      ? activeContextSlug === item.contextSlug
-                      : activeNodeId === item.id && activeTab === item.tab;
-
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveNodeId(item.id);
-                          setActiveTab(item.tab);
-                          if (item.contextSlug !== undefined) {
-                            setActiveContextSlug(item.contextSlug);
-                          }
-                        }}
-                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
-                          isActive
-                            ? "bg-[#F3F3F6] font-medium text-[#111113]"
-                            : "text-[#5C5C66] hover:bg-[#F8F8FA] hover:text-[#111113]"
-                        }`}
-                      >
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#8E8E98]" />
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </aside>
-      )}
-
-      {/* 3. Right Main Document Canvas */}
+      {/* 2. Right Main Document Canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col bg-white">
         {/* Top Breadcrumb Bar */}
         <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#F2F2F5] px-6">
@@ -885,16 +626,8 @@ export function StudioWorkspace({
               <BrandBookTab
                 workspace={workspace}
                 activeContextSlug={activeContextSlug}
-                activeSectionId={activeNodeId}
                 saving={saving}
                 onPatchBrand={handlePatchBrand}
-                onWorkspaceUpdated={setWorkspace}
-              />
-            )}
-
-            {activeTab === "components" && (
-              <ComponentsTab
-                workspace={workspace}
                 onWorkspaceUpdated={setWorkspace}
               />
             )}
@@ -926,7 +659,6 @@ export function StudioWorkspace({
               <AgentDeliveryTab
                 workspace={workspace}
                 activeContextSlug={activeContextSlug}
-                activeNodeId={activeNodeId}
               />
             )}
 

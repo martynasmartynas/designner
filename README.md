@@ -40,32 +40,59 @@
 
 ---
 
-## Quick Start
+## Run Locally (Step by Step)
 
 ### Prerequisites
 - **Node.js 22.5+ or 24+** (uses built-in `node:sqlite` — zero native C++ addon compilation required)
 - **pnpm**
+- **Google Gemini API Key** from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) *(required to onboard, enrich, and add new brands)*
 
-### 1. Install & Seed
+### Step 1: Clone & Install Dependencies
 ```bash
+git clone git@github.com:martynasmartynas/designner.git
+cd designner
 pnpm install
+```
+
+### Step 2: Install Headless Chromium *(Recommended for Website Imports)*
+Enables real **1440×900 website screenshots** and live browser `getComputedStyle()` extraction when importing from a URL:
+```bash
+pnpm exec playwright install chromium
+```
+*(One-time download cached locally in `~/Library/Caches/ms-playwright`.)*
+
+### Step 3: Add Your Gemini API Key
+Choose **either** option:
+- **Option A — `.env.local` (persists across restarts, gitignored):**
+  ```bash
+  cp .env.example .env.local
+  ```
+  Open `.env.local` and set your key (and optional model override; defaults to `gemini-3.8-flash`):
+  ```env
+  GEMINI_API_KEY=your_gemini_api_key_here
+  # GEMINI_MODEL=gemini-3.8-flash
+  ```
+- **Option B — Browser Session Only:** Skip `.env.local` and paste your key into the **Add Gemini Key** button in the top-right header once the app starts (stored only in your browser's `sessionStorage`).
+
+### Step 4: Seed Demo Workspaces *(Optional)*
+```bash
 pnpm seed
 ```
-*(Note: The SQLite database at `./data/designner.db` also auto-initializes and seeds **Vespera** and **Kinetix Cloud** automatically on first request.)*
+*(Creates `./data/designner.db` with **Vespera** `v1.0.0` and **Kinetix Cloud** `v2.0.0`. The database also auto-initializes on first request.)*
 
-### 2. Configure Gemini API Key (Optional — Full Offline Fallback Included)
-Create `.env.local` (or paste a key anytime in the top-right **Gemini Live / Demo Fallback** modal in the UI):
-```bash
-cp .env.example .env.local
-# Add GEMINI_API_KEY=your_key_here
-```
-Without `GEMINI_API_KEY`, every feature—real website crawling, signal/noise classification, context compilation, MCP tools, deterministic brand verification, and auto-fix—continues to work deterministically.
-
-### 3. Run the Studio
+### Step 5: Start the Local Server
 ```bash
 pnpm dev
 ```
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000](http://localhost:3000):
+- **Onboard a brand:** Enter a website URL, drop files (screenshots, SVG logos, Brand PDFs, Figma JSON, CSS), or paste brand notes/tokens → opens `/studio/<slug>` directly.
+- **Share read-only Brand Portal:** Open `/portal/<slug>` (or click **Share Portal** in the Studio header).
+
+### Step 6: Sync Tokens & Run CI Checks Locally *(Optional CLI)*
+```bash
+pnpm designner sync --brand vespera --out .designner
+pnpm designner check src/app/page.tsx --brand vespera
+```
 
 ---
 
