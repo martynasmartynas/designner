@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --surface-canvas: #FFFFFF;
+  --surface-rail: #FAFAFA;
+  --surface-subtle: #F4F4F6;
+  --surface-hover: #EFEFF2;
+  --ink-primary: #111113;
+  --ink-secondary: #5C5C66;
+  --ink-muted: #8E8E98;
+  --border-hairline: #E6E6EA;
+  --accent-indigo: #5B52D6;
+  --accent-indigo-soft: #ECEAFE;
+  --accent-green: #15803D;
+  --accent-amber: #B45309;
+  --accent-red: #DC2626;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-editorial {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.font-spec {
+  font-family: var(--font-mono);
+}
+
+/* Subtle dot/grid background for preview canvases */
+.bg-drafting-grid {
+  background-image:
+    linear-gradient(to right, rgba(17, 17, 19, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 17, 19, 0.03) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.checkerboard-surface {
+  background-color: #FAFAFA;
+  background-image:
+    linear-gradient(45deg, #EFEFF2 25%, transparent 25%),
+    linear-gradient(-45deg, #EFEFF2 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #EFEFF2 75%),
+    linear-gradient(-45deg, transparent 75%, #EFEFF2 75%);
+  background-size: 14px 14px;
+  background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+}
