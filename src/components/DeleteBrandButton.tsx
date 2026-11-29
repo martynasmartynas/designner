@@ -3,9 +3,11 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Trash2 } from "lucide-react";
+import { clearBrandSavedComparisons } from "./studio/PlaygroundVerifyTab";
 
 interface DeleteBrandButtonProps {
   slug: string;
+  brandId?: string;
   brandName: string;
   redirectHome?: boolean;
   compact?: boolean;
@@ -13,6 +15,7 @@ interface DeleteBrandButtonProps {
 
 export function DeleteBrandButton({
   slug,
+  brandId,
   brandName,
   redirectHome = false,
   compact = false,
@@ -39,8 +42,10 @@ export function DeleteBrandButton({
         setDeleting(false);
         return;
       }
+      clearBrandSavedComparisons(slug, brandId);
       if (redirectHome) {
-        router.push("/");
+        window.location.assign("/");
+        return;
       }
       router.refresh();
     } catch {

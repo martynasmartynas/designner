@@ -188,6 +188,7 @@ export default function HomePage() {
                         <div className="flex items-center gap-2">
                           <DeleteBrandButton
                             slug={brand.slug}
+                            brandId={brand.id}
                             brandName={brand.name}
                             compact
                           />

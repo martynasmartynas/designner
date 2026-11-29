@@ -5,6 +5,11 @@ import {
   captureRenderedPageScreenshot,
   type ComputedElementStyle,
 } from "./browser-capture";
+import {
+  extractTextSignalsFromTavilyMarkdown,
+  fetchTavilyBrandIntel,
+} from "./ingestors/tavily-ingestor";
+import type { ComponentBlueprint, SurfaceBand, VisualDna } from "./types";
 
 export interface RankedColorToken {
   hex: string;
@@ -28,7 +33,15 @@ export interface ExtractedWebsiteSignals {
   shadows?: string[];
   containerWidths?: string[];
   hasDarkMode?: boolean;
+  fontFaceCss?: string;
+  loadedFonts?: string[];
   computedStyles?: ComputedElementStyle[];
+  gradients?: string[];
+  surfaceBands?: SurfaceBand[];
+  radiusScale?: Array<{ value: string; usage: string }>;
+  spacingRhythm?: VisualDna["spacingRhythm"];
+  componentBlueprints?: ComponentBlueprint[];
+  areaWeightedPalette?: Array<{ hex: string; role: string; areaPct: number }>;
   componentSignatures?: Array<{
     kind: "button" | "input" | "card" | "nav" | "badge";
     count: number;
@@ -54,6 +67,9 @@ export interface WebsiteCrawlResult {
   signals: ExtractedWebsiteSignals | null;
   imagesForVision: InlineImagePart[];
   capturedScreenshotDataUrl?: string | null;
+  sectionScreenshotDataUrl?: string | null;
+  contrastBandScreenshotDataUrl?: string | null;
+  tavilyIntel?: string | null;
 }
 
 const PRIVATE_HOST_PATTERNS = [
@@ -636,57 +652,120 @@ export async function crawlWebsiteBrandSignals(
   const validated = validatePublicUrl(inputUrl);
   const pagesCrawled: string[] = [];
 
+  // Run Tavily Extract + domain Search in parallel with direct HTML crawl (when TAVILY_API_KEY is set)
+  const tavilyPromise = fetchTavilyBrandIntel(validated.toString()).catch(
+    () => null
+  );
+
   let rootHtml = "";
   let finalUrl = validated.toString();
+  let directFetchBlockedMsg: string | null = null;
   try {
     const res = await fetchWithTimeout(finalUrl, 8000);
     finalUrl = res.url || finalUrl;
     if (res.status === 403 || res.status === 429) {
-      return {
-        status: "blocked_or_empty",
-        message: `Target site returned HTTP ${res.status} (automated fetch restricted). You can paste HTML or drop a screenshot below to onboard anyway.`,
-        pagesCrawled: [],
-        signals: null,
-        imagesForVision: [],
-      };
+      directFetchBlockedMsg = `Target site returned HTTP ${res.status} (automated fetch restricted).`;
+    } else if (!res.ok) {
+      directFetchBlockedMsg = `Could not fetch ${finalUrl} (HTTP ${res.status}).`;
+    } else {
+      rootHtml = (await res.text()).slice(0, 600_000);
+      pagesCrawled.push(finalUrl);
     }
-    if (!res.ok) {
-      return {
-        status: "blocked_or_empty",
-        message: `Could not fetch ${finalUrl} (HTTP ${res.status}).`,
-        pagesCrawled: [],
-        signals: null,
-        imagesForVision: [],
-      };
-    }
-    rootHtml = (await res.text()).slice(0, 600_000);
-    pagesCrawled.push(finalUrl);
   } catch (err) {
-    return {
-      status: "blocked_or_empty",
-      message:
-        err instanceof Error
-          ? `Fetch failed: ${err.message}. You can paste HTML or drop screenshots instead.`
-          : "Network fetch failed.",
-      pagesCrawled: [],
-      signals: null,
-      imagesForVision: [],
-    };
+    directFetchBlockedMsg =
+      err instanceof Error ? `Fetch failed: ${err.message}.` : "Network fetch failed.";
   }
 
   // Detect common anti-bot or empty JS-only shell
   if (
+    !directFetchBlockedMsg &&
     /cf-browser-verification|Just a moment\.\.\.|Enable JavaScript and cookies to continue/i.test(
       rootHtml
     )
   ) {
+    directFetchBlockedMsg = "This website uses an anti-bot challenge page.";
+    rootHtml = "";
+  }
+
+  // If direct fetch failed or was blocked, check whether Tavily recovered clean page content!
+  if (directFetchBlockedMsg && !rootHtml) {
+    const tavily = await tavilyPromise;
+    if (!tavily) {
+      return {
+        status: "blocked_or_empty",
+        message: `${directFetchBlockedMsg} You can paste HTML or drop a screenshot below to onboard anyway.`,
+        pagesCrawled: [],
+        signals: null,
+        imagesForVision: [],
+      };
+    }
+
+    const parsedMd = extractTextSignalsFromTavilyMarkdown(tavily.extractedMarkdown);
+    const tavilyPages = [
+      finalUrl,
+      ...tavily.discoveredPages.map((p) => p.url),
+    ].filter((u, idx, arr) => arr.indexOf(u) === idx);
+    const rendered = await captureRenderedPageScreenshot(finalUrl).catch(
+      () => null
+    );
+    const imagesForVision: InlineImagePart[] = [];
+    if (rendered) {
+      imagesForVision.push(rendered.screenshot);
+      if (rendered.sectionScreenshot) imagesForVision.push(rendered.sectionScreenshot);
+      if (rendered.contrastBandScreenshot) {
+        imagesForVision.push(rendered.contrastBandScreenshot);
+      }
+    }
+    const syntheticSignals: ExtractedWebsiteSignals = {
+      url: finalUrl,
+      title: rendered?.renderedTitle || new URL(finalUrl).hostname,
+      description: parsedMd.paragraphs[0]?.slice(0, 220) || "",
+      themeColor: null,
+      ogImageUrl: tavily.images[0] || null,
+      stylesheetUrls: [],
+      subpageUrls: tavily.discoveredPages.map((p) => p.url),
+      cssVariables: rendered?.capturedCssVariables ?? [],
+      colors: (rendered?.areaWeightedPalette ?? []).map((p) => ({
+        hex: p.hex,
+        count: Math.max(10, p.areaPct * 2),
+        contexts: [p.role],
+      })),
+      fonts: rendered?.loadedFonts ?? [],
+      fontFaceCss: rendered?.fontFaceCss || undefined,
+      loadedFonts: rendered?.loadedFonts,
+      computedStyles: rendered?.computedStyles,
+      gradients: rendered?.gradients,
+      surfaceBands: rendered?.surfaceBands,
+      radiusScale: rendered?.radiusScale,
+      spacingRhythm: rendered?.spacingRhythm,
+      componentBlueprints: rendered?.componentBlueprints,
+      areaWeightedPalette: rendered?.areaWeightedPalette,
+      easings: [],
+      durations: [],
+      radii: (rendered?.radiusScale ?? []).map((r) => r.value),
+      inlineSvgs: rendered?.renderedLogoSvg
+        ? [{ title: "Primary Brand Logo", svg: rendered.renderedLogoSvg }]
+        : [],
+      logoImageUrls: tavily.favicon ? [tavily.favicon] : [],
+      headings: parsedMd.headings,
+      paragraphs: parsedMd.paragraphs,
+      ctas: [],
+      navItems: [],
+      rawTextChars: tavily.extractedMarkdown.length,
+      siteComplexity:
+        tavily.extractedMarkdown.length > 2500 ? "rich" : "moderate",
+    };
+
     return {
-      status: "blocked_or_empty",
-      message:
-        "This website uses an anti-bot challenge page. Drop a screenshot or paste the rendered HTML/brand notes below to continue onboarding.",
-      pagesCrawled: [],
-      signals: null,
-      imagesForVision: [],
+      status: "ok",
+      message: `Recovered via Tavily Extract (${tavilyPages.length} page(s))${rendered ? " + Playwright Visual DNA" : ""}.`,
+      pagesCrawled: tavilyPages,
+      signals: syntheticSignals,
+      imagesForVision,
+      capturedScreenshotDataUrl: rendered?.previewDataUrl ?? null,
+      sectionScreenshotDataUrl: rendered?.sectionPreviewDataUrl ?? null,
+      contrastBandScreenshotDataUrl: rendered?.contrastBandPreviewDataUrl ?? null,
+      tavilyIntel: tavily.summaryForPrompt,
     };
   }
 
@@ -786,13 +865,99 @@ export async function crawlWebsiteBrandSignals(
     }
   }
 
-  // Try real rendered screenshot capture first (if local Chrome is installed)
+  // Try real rendered screenshot capture first (if Playwright/Chrome is available)
   const imagesForVision: InlineImagePart[] = [];
   let capturedScreenshotDataUrl: string | null = null;
+  let sectionScreenshotDataUrl: string | null = null;
+  let contrastBandScreenshotDataUrl: string | null = null;
   const rendered = await captureRenderedPageScreenshot(finalUrl);
   if (rendered) {
     imagesForVision.push(rendered.screenshot);
     capturedScreenshotDataUrl = rendered.previewDataUrl;
+    if (rendered.sectionScreenshot) {
+      imagesForVision.push(rendered.sectionScreenshot);
+      sectionScreenshotDataUrl = rendered.sectionPreviewDataUrl ?? null;
+    }
+    if (rendered.contrastBandScreenshot) {
+      imagesForVision.push(rendered.contrastBandScreenshot);
+      contrastBandScreenshotDataUrl = rendered.contrastBandPreviewDataUrl ?? null;
+    }
+    if (rendered.fontFaceCss) {
+      merged.fontFaceCss = rendered.fontFaceCss;
+    }
+    if (rendered.loadedFonts.length > 0) {
+      merged.loadedFonts = rendered.loadedFonts;
+      for (const lf of rendered.loadedFonts) {
+        if (!merged.fonts.includes(lf)) {
+          merged.fonts.unshift(lf);
+        }
+      }
+    }
+    if (rendered.gradients.length > 0) {
+      merged.gradients = rendered.gradients;
+    }
+    if (rendered.surfaceBands.length > 0) {
+      merged.surfaceBands = rendered.surfaceBands;
+    }
+    if (rendered.radiusScale.length > 0) {
+      merged.radiusScale = rendered.radiusScale;
+      for (const r of rendered.radiusScale) {
+        if (!merged.radii.includes(r.value)) {
+          merged.radii.unshift(r.value);
+        }
+      }
+    }
+    if (rendered.spacingRhythm) {
+      merged.spacingRhythm = rendered.spacingRhythm;
+      if (
+        rendered.spacingRhythm.containerMaxWidth &&
+        !(merged.containerWidths ?? []).includes(
+          rendered.spacingRhythm.containerMaxWidth
+        )
+      ) {
+        merged.containerWidths = [
+          rendered.spacingRhythm.containerMaxWidth,
+          ...(merged.containerWidths ?? []),
+        ];
+      }
+    }
+    if (rendered.componentBlueprints.length > 0) {
+      merged.componentBlueprints = rendered.componentBlueprints;
+    }
+    if (rendered.areaWeightedPalette.length > 0) {
+      merged.areaWeightedPalette = rendered.areaWeightedPalette;
+      // Strongly boost rendered area-weighted palette colors over static CSS string noise
+      for (const aw of rendered.areaWeightedPalette) {
+        const boost = Math.max(12, aw.areaPct * 2);
+        const existing = merged.colors.find((c) => c.hex === aw.hex);
+        if (existing) {
+          existing.count += boost;
+          if (!existing.contexts.includes(aw.role)) existing.contexts.push(aw.role);
+        } else {
+          merged.colors.unshift({
+            hex: aw.hex,
+            count: boost,
+            contexts: [aw.role],
+          });
+        }
+      }
+    }
+    if (rendered.capturedCssVariables.length > 0) {
+      for (const cv of rendered.capturedCssVariables) {
+        if (
+          !merged.cssVariables.some((v) => v.name === cv.name) &&
+          merged.cssVariables.length < 140
+        ) {
+          merged.cssVariables.push(cv);
+        }
+      }
+    }
+    if (rendered.renderedLogoSvg && merged.inlineSvgs.length === 0) {
+      merged.inlineSvgs.push({
+        title: "Primary Brand Logo",
+        svg: rendered.renderedLogoSvg,
+      });
+    }
     if (rendered.computedStyles.length > 0) {
       merged.computedStyles = rendered.computedStyles;
       // Inject real computed fonts & colors with high priority
@@ -836,32 +1001,62 @@ export async function crawlWebsiteBrandSignals(
     }
   }
 
-  // Also fetch up to 2 visual references (OG image + logo) for Gemini Vision
-  const imageCandidates = [
-    merged.ogImageUrl ? { url: merged.ogImageUrl, label: "Website OG / Hero image" } : null,
-    merged.logoImageUrls[0]
-      ? { url: merged.logoImageUrls[0], label: "Logo image asset" }
-      : null,
-  ].filter((x): x is { url: string; label: string } => x !== null);
+  // Only fetch OG/logo raster fallback if Playwright did not already capture multi-viewport screenshots
+  if (imagesForVision.length < 2) {
+    const imageCandidates = [
+      merged.ogImageUrl ? { url: merged.ogImageUrl, label: "Website OG / Hero image" } : null,
+      merged.logoImageUrls[0]
+        ? { url: merged.logoImageUrls[0], label: "Logo image asset" }
+        : null,
+    ].filter((x): x is { url: string; label: string } => x !== null);
 
-  for (const cand of imageCandidates) {
-    const img = await fetchImageInlinePart(cand.url, cand.label);
-    if (img) imagesForVision.push(img);
+    for (const cand of imageCandidates) {
+      const img = await fetchImageInlinePart(cand.url, cand.label);
+      if (img) imagesForVision.push(img);
+    }
+  }
+
+  // Merge Tavily Extract + Domain Brand Search intelligence when available
+  const tavily = await tavilyPromise;
+  if (tavily) {
+    const parsedMd = extractTextSignalsFromTavilyMarkdown(tavily.extractedMarkdown);
+    for (const h of parsedMd.headings) {
+      if (!merged.headings.includes(h) && merged.headings.length < 24) {
+        merged.headings.push(h);
+      }
+    }
+    for (const p of parsedMd.paragraphs) {
+      if (!merged.paragraphs.includes(p) && merged.paragraphs.length < 20) {
+        merged.paragraphs.push(p);
+      }
+    }
+    for (const dp of tavily.discoveredPages) {
+      if (!pagesCrawled.includes(dp.url)) {
+        pagesCrawled.push(dp.url);
+      }
+    }
+    if (tavily.favicon && !merged.logoImageUrls.includes(tavily.favicon)) {
+      merged.logoImageUrls.push(tavily.favicon);
+    }
   }
 
   const sparseSpa =
     merged.rawTextChars < 120 &&
     merged.colors.length === 0 &&
-    merged.fonts.length === 0;
+    merged.fonts.length === 0 &&
+    !tavily;
 
   return {
     status: sparseSpa ? "partial" : "ok",
     message: sparseSpa
       ? "Minimal static HTML detected (likely JS-rendered SPA). Extracted metadata & visual cues; proactively synthesizing missing brand layers."
-      : `Crawled ${pagesCrawled.length} page(s) and ${cssTexts.length} stylesheet(s)${rendered ? " + rendered screenshot" : ""}.`,
+      : `Crawled ${pagesCrawled.length} page(s) and ${cssTexts.length} stylesheet(s)${tavily ? " + Tavily web extract" : ""}${rendered ? ` + deep browser DNA (${rendered.computedStyles.length} recipes, ${rendered.componentBlueprints.length} blueprints)` : ""}.`,
     pagesCrawled,
     signals: merged,
     imagesForVision,
     capturedScreenshotDataUrl,
+    sectionScreenshotDataUrl,
+    contrastBandScreenshotDataUrl,
+    tavilyIntel: tavily?.summaryForPrompt ?? null,
   };
 }

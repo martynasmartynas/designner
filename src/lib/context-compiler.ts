@@ -96,13 +96,23 @@ export function compileCssTokens(
     "",
   ];
 
-  // Google font import hint
+  // Real captured @font-face rules from the brand's live site (takes priority over Google Fonts guesses)
+  const capturedFontFaceCss = resolved.effectiveTaste.visualDna?.fontFaceCss?.trim() || "";
+  if (capturedFontFaceCss) {
+    lines.push("/* Captured @font-face rules from live website */");
+    lines.push(capturedFontFaceCss);
+    lines.push("");
+  }
+
+  // Google font import hint (skip fonts already declared in captured @font-face rules)
+  const capturedFontLower = capturedFontFaceCss.toLowerCase();
   const fontFamilies = fonts
     .map((f) => String(f.value.fontFamily || ""))
     .filter(
       (f) =>
         f.length > 0 &&
-        !/^(system-ui|sans-serif|serif|monospace|Georgia|Arial)$/i.test(f)
+        !/^(system-ui|sans-serif|serif|monospace|Georgia|Arial)$/i.test(f) &&
+        !capturedFontLower.includes(f.toLowerCase())
     );
   if (fontFamilies.length > 0) {
     const query = fontFamilies
@@ -152,6 +162,44 @@ export function compileCssTokens(
     if (cssValue) {
       lines.push(`  --${l.key}: ${cssValue};`);
     }
+  }
+
+  // Emit measured Visual DNA geometry, gradients, and spacing rhythm tokens
+  const dna = resolved.effectiveTaste.visualDna;
+  if (dna?.radiusScale?.length) {
+    for (const r of dna.radiusScale) {
+      const slugRole = r.usage
+        .split(",")[0]
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      if (slugRole) {
+        lines.push(`  --radius-${slugRole}: ${r.value}; /* ${r.usage} */`);
+      }
+    }
+  }
+  if (dna?.spacingRhythm) {
+    lines.push(`  --space-unit: ${dna.spacingRhythm.baseUnitPx}px;`);
+    if (dna.spacingRhythm.containerMaxWidth) {
+      lines.push(`  --container-max-width: ${dna.spacingRhythm.containerMaxWidth};`);
+    }
+    if (dna.spacingRhythm.headerHeight) {
+      lines.push(`  --header-height: ${dna.spacingRhythm.headerHeight};`);
+    }
+    if (dna.spacingRhythm.sectionPaddingY) {
+      lines.push(`  --section-padding-y: ${dna.spacingRhythm.sectionPaddingY};`);
+    }
+    if (dna.spacingRhythm.cardPadding) {
+      lines.push(`  --card-padding: ${dna.spacingRhythm.cardPadding};`);
+    }
+    if (dna.spacingRhythm.gridGap) {
+      lines.push(`  --grid-gap: ${dna.spacingRhythm.gridGap};`);
+    }
+  }
+  if (dna?.gradients?.length) {
+    dna.gradients.slice(0, 4).forEach((g, idx) => {
+      lines.push(`  --brand-gradient-${idx + 1}: ${g};`);
+    });
   }
 
   lines.push("}");
@@ -336,6 +384,29 @@ export function compileTaskContext(
               doNotRules: a.doNotRules,
             })),
     exemplars: exemplars.slice(0, detailLevel === "compact" ? 1 : 4),
+    visualDna:
+      taskType === "copy" || !resolved.effectiveTaste.visualDna
+        ? undefined
+        : {
+            loadedFonts: resolved.effectiveTaste.visualDna.loadedFonts ?? [],
+            hasFontFaceCss: Boolean(
+              resolved.effectiveTaste.visualDna.fontFaceCss?.includes("@font-face")
+            ),
+            gradients: resolved.effectiveTaste.visualDna.gradients ?? [],
+            radiusScale: resolved.effectiveTaste.visualDna.radiusScale ?? [],
+            spacingRhythm: resolved.effectiveTaste.visualDna.spacingRhythm,
+            surfaceBands: resolved.effectiveTaste.visualDna.surfaceBands ?? [],
+            areaWeightedPalette:
+              resolved.effectiveTaste.visualDna.areaWeightedPalette ?? [],
+            measuredRecipes:
+              detailLevel === "compact"
+                ? (resolved.effectiveTaste.visualDna.measuredRecipes ?? []).slice(0, 6)
+                : resolved.effectiveTaste.visualDna.measuredRecipes ?? [],
+            componentBlueprints:
+              detailLevel === "compact"
+                ? (resolved.effectiveTaste.visualDna.componentBlueprints ?? []).slice(0, 4)
+                : resolved.effectiveTaste.visualDna.componentBlueprints ?? [],
+          },
     availableContexts: workspace.contexts.map((c) => ({
       slug: c.slug,
       name: c.name,
@@ -400,6 +471,16 @@ export function compileAgentSkill(
       : "";
 
   const version = workspace.currentVersion || "0.1.0";
+  const dna = resolved.effectiveTaste.visualDna;
+  const visualDnaSection = dna
+    ? `\n## Visual Craft DNA & Measured Live-Site Recipes
+${dna.loadedFonts?.length ? `- **Verified Loaded Webfonts:** ${dna.loadedFonts.join(", ")}${dna.fontFaceCss ? " (`@font-face` rules included in `tokens.css`)" : ""}` : ""}
+${dna.radiusScale?.length ? `- **Per-Role Border-Radius Scale:** ${dna.radiusScale.map((r) => `\`${r.value}\` (${r.usage})`).join(" · ")}` : ""}
+${dna.spacingRhythm ? `- **Layout Rhythm:** max-width \`${dna.spacingRhythm.containerMaxWidth || "1200px"}\`, header \`${dna.spacingRhythm.headerHeight || "auto"}\`, section padding \`${dna.spacingRhythm.sectionPaddingY || "64px"}\`, card padding \`${dna.spacingRhythm.cardPadding || "24px"}\`, grid gap \`${dna.spacingRhythm.gridGap || "24px"}\`` : ""}
+${dna.gradients?.length ? `- **Signature Gradients:**\n${dna.gradients.slice(0, 4).map((g) => `  - \`${g}\``).join("\n")}` : ""}
+${dna.measuredRecipes?.length ? `- **Measured Element CSS Recipes:**\n${dna.measuredRecipes.slice(0, 10).map((r) => `  - **${r.tag}**: font \`${r.fontWeight} ${r.fontSize}/${r.lineHeight} ${r.fontFamily.split(",")[0]}\`, color \`${r.color}\`, bg \`${r.backgroundImage || r.backgroundColor}\`, radius \`${r.borderRadius}\`${r.padding ? `, pad \`${r.padding}\`` : ""}${r.border ? `, border \`${r.border}\`` : ""}${r.boxShadow && r.boxShadow !== "none" ? `, shadow \`${r.boxShadow.slice(0, 90)}\`` : ""}${r.hoverBackgroundColor || r.hoverTransform ? ` · **:hover** \`${[r.hoverBackgroundColor && `bg:${r.hoverBackgroundColor}`, r.hoverTransform && `transform:${r.hoverTransform}`].filter(Boolean).join(", ")}\`` : ""}`).join("\n")}` : ""}
+`
+    : "";
 
   return `---
 name: ${resolved.brand.slug}-brand-system
@@ -432,9 +513,9 @@ ${typeLines.join("\n")}
 ${motionLines.join("\n")}
 ${rules
   .filter((r) => r.category === "spacing_layout")
-  .map((r) => `- **${r.name}** (\`${String(r.value.cssValue || "")}\`): ${r.guidance}`)
+  .map((r) => `- **${r.name}** (\`${String(r.value.cssValue || JSON.stringify(r.value))}\`): ${r.guidance}`)
   .join("\n")}
-${componentSection}
+${visualDnaSection}${componentSection}
 ## Tone of Voice
 **Do:**
 ${resolved.effectiveTaste.voiceDo.map((d) => `- ${d}`).join("\n")}

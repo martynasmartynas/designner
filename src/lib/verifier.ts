@@ -5,8 +5,13 @@ import {
   wcagContrast,
 } from "culori";
 import { z } from "zod";
+import { renderHtmlToScreenshot } from "./browser-capture";
 import { resolveEffectiveBrand } from "./context-compiler";
-import { generateStructuredJson, hasGeminiKey, type InlineImagePart } from "./gemini";
+import {
+  generateStructuredJson,
+  hasGeminiKey,
+  type InlineImagePart,
+} from "./gemini";
 import type {
   ArtifactType,
   DeterministicCheckResult,
@@ -45,6 +50,16 @@ const GeminiJudgeSchema = z.object({
   summary: z.string(),
 });
 
+function dataUrlToInlineImage(
+  dataUrl?: string | null,
+  label?: string
+): InlineImagePart | null {
+  if (!dataUrl) return null;
+  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+  if (!match?.[1] || !match?.[2]) return null;
+  return { mimeType: match[1], base64Data: match[2], label };
+}
+
 function stripHtmlToVisibleCopy(input: string): string {
   return input
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
@@ -54,15 +69,23 @@ function stripHtmlToVisibleCopy(input: string): string {
     .trim();
 }
 
+function stripFontFaceBlocks(input: string): string {
+  return input.replace(/@font-face\s*\{[^}]*\}/gi, " ");
+}
+
 function extractColorLiterals(input: string): string[] {
+  // Ignore embedded brand <svg> markup so official logo fills aren't flagged as rogue CSS colors
+  const withoutSvg = input.replace(/<svg[\s\S]*?<\/svg>/gi, " ");
   const matches =
-    input.match(/(#[0-9a-fA-F]{3,8}\b|(?:rgb|rgba|hsl|hsla|oklch)\([^)]+\))/gi) ||
-    [];
+    withoutSvg.match(
+      /(#[0-9a-fA-F]{3,8}\b|(?:rgb|rgba|hsl|hsla|oklch)\([^)]+\))/gi
+    ) || [];
   const out: string[] = [];
   for (const m of matches) {
     try {
       const parsed = parseColor(m.trim());
-      if (!parsed || (parsed.alpha !== undefined && parsed.alpha <= 0.35)) continue;
+      if (!parsed || (parsed.alpha !== undefined && parsed.alpha <= 0.35))
+        continue;
       const hex = formatHex({ ...parsed, alpha: 1 });
       if (hex && !out.includes(hex.toUpperCase())) {
         out.push(hex.toUpperCase());
@@ -84,16 +107,32 @@ export function runDeterministicChecks(
 ): DeterministicCheckResult[] {
   const resolved = resolveEffectiveBrand(workspace, opts.contextSlug);
   const content = opts.content || "";
-  const isCodeOrHtml = /<[a-z][\s\S]*>/i.test(content) || /font-family|#[0-9a-f]{3,6}/i.test(content);
+  const cssAnalysisContent = stripFontFaceBlocks(content);
+  const isCodeOrHtml =
+    /<[a-z][\s\S]*>/i.test(content) ||
+    /font-family|#[0-9a-f]{3,6}/i.test(content);
   const visibleCopy = stripHtmlToVisibleCopy(content);
   const checks: DeterministicCheckResult[] = [];
 
   // 1. Color token compliance
   const colorRules = resolved.rules.filter((r) => r.category === "color");
-  const brandHexes = colorRules
-    .map((r) => String(r.value.hex || "").toUpperCase())
+  const areaColors = (
+    resolved.effectiveTaste.visualDna?.areaWeightedPalette ?? []
+  )
+    .map((p) => String(p.hex || "").toUpperCase())
     .filter((h) => /^#[0-9A-F]{6}$/.test(h));
-  const foundHexes = extractColorLiterals(content);
+  const brandHexes = [
+    ...new Set([
+      ...colorRules
+        .map((r) => String(r.value.hex || "").toUpperCase())
+        .filter((h) => /^#[0-9A-F]{6}$/.test(h)),
+      ...resolved.effectiveTaste.colorProportions
+        .map((p) => String(p.hex || "").toUpperCase())
+        .filter((h) => /^#[0-9A-F]{6}$/.test(h)),
+      ...areaColors,
+    ]),
+  ];
+  const foundHexes = extractColorLiterals(cssAnalysisContent);
   const colorStrictness = colorRules.some((r) => r.strictness === "locked")
     ? "locked"
     : "guided";
@@ -102,16 +141,21 @@ export function runDeterministicChecks(
     const diff = differenceEuclidean("oklch");
     const offBrand: string[] = [];
     for (const fh of foundHexes) {
-      // Allow neutral white/black borders only if close or very subtle; otherwise check deltaE
       const fp = parseColor(fh);
       if (!fp) continue;
+      // Allow pure neutrals (white/black/low-chroma grays) for readable contrast & hairlines
+      const isAchromatic =
+        "r" in fp &&
+        Math.max(fp.r, fp.g, fp.b) - Math.min(fp.r, fp.g, fp.b) < 0.04;
+      if (isAchromatic) continue;
+
       const minDist = Math.min(
         ...brandHexes.map((bh) => {
           const bp = parseColor(bh);
           return bp ? diff(fp, bp) : 1;
         })
       );
-      if (minDist > 0.16) {
+      if (minDist > 0.18) {
         offBrand.push(fh);
       }
     }
@@ -141,9 +185,13 @@ export function runDeterministicChecks(
     }
   }
 
-  // 2. WCAG contrast between primary background & ink rules + found pairs
-  const bgRule = colorRules.find((r) => r.value.role === "background");
-  const inkRule = colorRules.find((r) => r.value.role === "ink");
+  // 2. WCAG contrast between primary background & ink rules
+  const bgRule = colorRules.find((r) =>
+    /^(background|bg|canvas)$/i.test(String(r.value.role || ""))
+  );
+  const inkRule = colorRules.find((r) =>
+    /^(ink|text|foreground|fg|primary-text)$/i.test(String(r.value.role || ""))
+  );
   if (bgRule && inkRule) {
     const bgHex = String(bgRule.value.hex || "");
     const fgHex = String(inkRule.value.hex || "");
@@ -151,7 +199,7 @@ export function runDeterministicChecks(
     const fgCol = parseColor(fgHex);
     if (bgCol && fgCol) {
       const ratio = wcagContrast(bgCol, fgCol);
-      const minRequired = resolved.brand.mode === "enterprise" ? 4.5 : 4.5;
+      const minRequired = 4.5;
       checks.push({
         id: "det-contrast",
         category: "accessibility",
@@ -168,31 +216,71 @@ export function runDeterministicChecks(
     }
   }
 
-  // 3. Typography check
+  // 3. Typography check (ignoring @font-face declarations and honoring loadedFonts from visualDna)
   const typeRules = resolved.rules.filter((r) => r.category === "typography");
-  const approvedFonts = typeRules
-    .map((r) => String(r.value.fontFamily || "").trim())
-    .filter(Boolean);
+  const approvedFonts = [
+    ...new Set([
+      ...typeRules
+        .map((r) =>
+          String(r.value.fontFamily || "")
+            .split(",")[0]
+            .replace(/['"]/g, "")
+            .trim()
+        )
+        .filter(Boolean),
+      ...(resolved.effectiveTaste.visualDna?.loadedFonts ?? [])
+        .map((f) => f.split(",")[0].replace(/['"]/g, "").trim())
+        .filter(Boolean),
+    ]),
+  ];
   const typeStrictness = typeRules.some((r) => r.strictness === "locked")
     ? "locked"
     : "guided";
 
   if (isCodeOrHtml && approvedFonts.length > 0) {
+    const cssFontVars = new Map<string, string>();
+    for (const vm of cssAnalysisContent.matchAll(
+      /(--[a-zA-Z0-9_-]*font[a-zA-Z0-9_-]*)\s*:\s*([^;\n<}]+)/gi
+    )) {
+      const varName = vm[1].trim();
+      const first = vm[2].split(",")[0].replace(/['"]/g, "").trim();
+      if (first) cssFontVars.set(varName, first);
+    }
+
     const declaredFonts: string[] = [];
-    const fontMatches = content.matchAll(/font-family\s*:\s*([^;"'\n<}]+)/gi);
+    const fontMatches = cssAnalysisContent.matchAll(
+      /font-family\s*:\s*([^;\n<}]+)/gi
+    );
     for (const fm of fontMatches) {
-      const first = fm[1].split(",")[0].replace(/['"]/g, "").trim();
+      let first = fm[1].split(",")[0].replace(/['"]/g, "").trim();
+      const varRef = first.match(/^var\(\s*(--[a-zA-Z0-9_-]+)/);
+      if (varRef && cssFontVars.has(varRef[1])) {
+        first = cssFontVars.get(varRef[1])!;
+      }
       if (first && !declaredFonts.includes(first)) declaredFonts.push(first);
+    }
+
+    const matchesApproved = (df: string) => {
+      const dl = df.toLowerCase();
+      return approvedFonts.some((af) => {
+        const al = af.toLowerCase();
+        return dl === al || dl.startsWith(al + " ") || dl.startsWith(al + "-");
+      });
+    };
+
+    for (const val of cssFontVars.values()) {
+      if (matchesApproved(val) && !declaredFonts.includes(val)) {
+        declaredFonts.push(val);
+      }
     }
 
     const unapproved = declaredFonts.filter(
       (df) =>
-        !/^(system-ui|sans-serif|serif|monospace|Georgia|inherit|var\()/i.test(df) &&
-        !approvedFonts.some((af) => af.toLowerCase() === df.toLowerCase())
+        !/^(system-ui|-apple-system|BlinkMacSystemFont|ui-sans-serif|ui-serif|ui-monospace|sans-serif|serif|monospace|Georgia|inherit|var\()/i.test(
+          df
+        ) && !matchesApproved(df)
     );
-    const usesApproved = declaredFonts.some((df) =>
-      approvedFonts.some((af) => af.toLowerCase() === df.toLowerCase())
-    );
+    const usesApproved = declaredFonts.some(matchesApproved);
 
     if (unapproved.length > 0) {
       checks.push({
@@ -214,7 +302,7 @@ export function runDeterministicChecks(
         strictness: typeStrictness,
         detail: `Approved brand typography (${declaredFonts.join(", ")}) applied.`,
       });
-    } else if (/font-family/i.test(content)) {
+    } else if (/font-family/i.test(cssAnalysisContent)) {
       checks.push({
         id: "det-typography",
         category: "typography",
@@ -226,12 +314,16 @@ export function runDeterministicChecks(
     }
   }
 
-  // 4. Motion physics check (when transitions or animations exist)
+  // 4. Motion physics check
   const motionRule = resolved.rules.find((r) => r.category === "motion");
-  if (isCodeOrHtml && motionRule?.value.cubicBezier && /transition|animation/i.test(content)) {
+  if (
+    isCodeOrHtml &&
+    motionRule?.value.cubicBezier &&
+    /transition|animation/i.test(cssAnalysisContent)
+  ) {
     const expectedEase = String(motionRule.value.cubicBezier);
-    const hasExpected = content.includes(expectedEase);
-    const hasBouncy = /cubic-bezier\([^)]*1\.[2-9]/i.test(content);
+    const hasExpected = cssAnalysisContent.includes(expectedEase);
+    const hasBouncy = /cubic-bezier\([^)]*1\.[2-9]/i.test(cssAnalysisContent);
     checks.push({
       id: "det-motion",
       category: "motion",
@@ -314,22 +406,82 @@ export async function runHybridVerification(
   const resolved = resolveEffectiveBrand(workspace, opts.contextSlug);
   const detChecks = runDeterministicChecks(workspace, opts);
 
-  const failCount = detChecks.filter((c) => c.status === "fail").length;
-  const warnCount = detChecks.filter((c) => c.status === "warn").length;
-  const detPenalty = failCount * 18 + warnCount * 7;
-
   if (hasGeminiKey(opts.apiKeyOverride)) {
     try {
       const images: InlineImagePart[] = [];
+
+      // 1. Attach GROUND TRUTH live website reference screenshot(s) for side-by-side visual comparison!
+      const heroRef = dataUrlToInlineImage(
+        workspace.exemplars.find((e) => Boolean(e.previewDataUrl))
+          ?.previewDataUrl,
+        "GROUND TRUTH — Live Website Reference (Hero)"
+      );
+      if (heroRef) images.push(heroRef);
+
+      const sectionRef = dataUrlToInlineImage(
+        resolved.effectiveTaste.visualDna?.sectionScreenshotDataUrl,
+        "GROUND TRUTH — Live Website Reference (Mid-Page Sections & Cards)"
+      );
+      if (sectionRef) images.push(sectionRef);
+
+      // 2. Attach CANDIDATE rendered screenshot (auto-render HTML in Playwright if none provided!)
+      let renderTelemetryNote = "";
       if (opts.screenshotBase64) {
         images.push({
           mimeType: "image/png",
           base64Data: opts.screenshotBase64.replace(/^data:[^;]+;base64,/, ""),
-          label: "Rendered output visual snapshot",
+          label: "CANDIDATE ARTIFACT — Rendered Screenshot Under Review",
         });
+      } else if (/<[a-z][\s\S]*>/i.test(opts.content || "")) {
+        const rendered = await renderHtmlToScreenshot(
+          opts.content,
+          "CANDIDATE ARTIFACT — Live Rendered Screenshot Under Review"
+        );
+        if (rendered) {
+          images.push(rendered.screenshot);
+          renderTelemetryNote = `\nLive Headless Chromium Render Telemetry of Candidate:
+- Actually loaded webfonts: ${rendered.telemetry.loadedFonts.join(", ") || "none (system fallback)"}
+- Horizontal overflow at 1280px: ${rendered.telemetry.hasHorizontalOverflow}
+- Rendered height: ${rendered.telemetry.bodyHeight}px
+- Visible semantic elements: ${rendered.telemetry.visibleElementsCount}`;
+
+          if (rendered.telemetry.hasHorizontalOverflow) {
+            detChecks.push({
+              id: "det-layout-overflow",
+              category: "spacing_layout",
+              label: "Desktop Viewport Layout Fit",
+              status: "warn",
+              strictness: "guided",
+              detail:
+                "Rendered artifact overflows 1280px horizontal viewport width.",
+              expected: "scrollWidth <= 1280px",
+            });
+          }
+        }
       }
 
-      const judgePrompt = `You are a Principal Brand Critic evaluating whether an artifact feels unmistakably like "${resolved.brand.name}".
+      const failCount = detChecks.filter((c) => c.status === "fail").length;
+
+      // Strip giant @font-face blocks and oversized inline logo SVGs so the critic sees the real CSS + HTML body cleanly
+      const criticArtifactContent = stripFontFaceBlocks(opts.content)
+        .replace(/<svg[\s\S]*?<\/svg>/gi, (m) =>
+          m.length > 400 ? "<!-- [Embedded Brand Logo SVG] -->" : m
+        )
+        .slice(0, 12000);
+
+      const hasSideBySideVisuals = images.length >= 2 && (Boolean(heroRef) || Boolean(sectionRef));
+
+      const judgePrompt = `You are a Principal Brand Critic evaluating whether a CANDIDATE ARTIFACT looks genuinely native to "${resolved.brand.name}" — NOT merely "similar colors on a generic template".
+${
+  hasSideBySideVisuals
+    ? `\nSIDE-BY-SIDE VISUAL AUDIT MODE ACTIVE:
+You have BOTH the GROUND TRUTH live website screenshot(s) AND the REAL RENDERED SCREENSHOT of the Candidate Artifact attached above.
+Judge the Candidate strictly by comparing the rendered pixels side-by-side against the Ground Truth website:
+- Would a senior designer believe this component was shipped by the exact same team on ${resolved.brand.sourceUrl || resolved.brand.name}?
+- Compare typography weight/scale/tightness, button geometry/shadows/borders, pill vs card corner radii, surface layering & gradients, spacing density, and domain-specific visual motifs.
+- Do NOT inflate scores: a generic layout that merely reuses purple/brand hex colors should score 40–62 on unmistakablyBrand; reserve 80+ ONLY when the visual craft, typography, surfaces, and component geometry genuinely belong to the reference site.`
+    : ""
+}
 
 Brand Point of View:
 ${resolved.effectivePhilosophy}
@@ -337,20 +489,21 @@ Keywords: ${resolved.effectiveTaste.keywords.join(", ")}
 Anti-keywords (never feel like): ${resolved.effectiveTaste.antiKeywords.join(", ")}
 Voice Do: ${resolved.effectiveTaste.voiceDo.join(" | ")}
 Voice Don't: ${resolved.effectiveTaste.voiceDont.join(" | ")}
-
-Exemplary Work References:
-${workspace.exemplars
-  .slice(0, 2)
-  .map((e) => `- [${e.verdict}] ${e.title}: ${e.content.slice(0, 500)}`)
-  .join("\n")}
+${
+  resolved.effectiveTaste.visualDna?.radiusScale?.length
+    ? `Measured Per-Role Radii: ${resolved.effectiveTaste.visualDna.radiusScale
+        .map((r) => `${r.value} (${r.usage})`)
+        .join(", ")}`
+    : ""
+}
+${renderTelemetryNote}
 
 Deterministic Checks Already Executed:
 ${JSON.stringify(detChecks, null, 2)}
 
-Artifact under review (${opts.artifactType || "landing_page"}):
-${opts.content.slice(0, 8000)}
+Artifact source under review (${opts.artifactType || "landing_page"}):
+${criticArtifactContent}
 
-Evaluate BOTH precision and subtle taste.
 IMPORTANT HUMAN ESCALATION RULE:
 Set "needsHumanReview": true and "judgeConfidence" < 0.72 whenever:
 - The output is visually/tonally borderline (e.g. takes a creative risk, approaches sensitive claims, or blends tone traits in a subjective trade-off), OR
@@ -384,7 +537,10 @@ Return ONLY valid JSON:
           judge.unmistakablyBrand) /
           4
       );
-      const overallScore = Math.max(0, Math.min(100, Math.round(tasteAvg - failCount * 10)));
+      const overallScore = Math.max(
+        0,
+        Math.min(100, Math.round(tasteAvg - failCount * 10))
+      );
       const needsHumanReview =
         judge.needsHumanReview || judge.judgeConfidence < 0.72;
 
@@ -414,6 +570,10 @@ Return ONLY valid JSON:
     }
   }
 
+  const failCount = detChecks.filter((c) => c.status === "fail").length;
+  const warnCount = detChecks.filter((c) => c.status === "warn").length;
+  const detPenalty = failCount * 18 + warnCount * 7;
+
   // Honest heuristic scoring when offline / no Gemini key
   const baseTaste = Math.max(25, 92 - detPenalty);
   const issues: VerificationReport["issues"] = detChecks
@@ -422,7 +582,9 @@ Return ONLY valid JSON:
       severity: c.status === "fail" ? "critical" : "warning",
       area: c.label,
       message: c.detail,
-      fixHint: c.expected ? `Align with ${c.expected}` : "Adjust to match brand rule",
+      fixHint: c.expected
+        ? `Align with ${c.expected}`
+        : "Adjust to match brand rule",
     }));
 
   const borderline = warnCount > 0 && failCount === 0;
@@ -438,7 +600,15 @@ Return ONLY valid JSON:
     deterministicChecks: detChecks,
     tasteScores: {
       visualCoherence: Math.max(30, 94 - detPenalty),
-      voiceAuthenticity: Math.max(30, 90 - (detChecks.some((c) => c.id === "det-banned-lexicon" && c.status === "fail") ? 35 : 0)),
+      voiceAuthenticity: Math.max(
+        30,
+        90 -
+          (detChecks.some(
+            (c) => c.id === "det-banned-lexicon" && c.status === "fail"
+          )
+            ? 35
+            : 0)
+      ),
       craftAndRestraint: Math.max(30, 91 - detPenalty),
       unmistakablyBrand: baseTaste,
     },

@@ -158,7 +158,7 @@ export function BlueprintCompletenessPanel({
             onClick={() => setExpanded((v) => !v)}
             className="inline-flex items-center gap-1 rounded-lg border border-[#E6E6EA] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#5C5C66] hover:text-[#111113]"
           >
-            <span>{expanded ? "Hide Slots" : "View 17 Slots"}</span>
+            <span>{expanded ? "Hide Slots" : `View ${report.totalSlots} Slots`}</span>
             {expanded ? (
               <ChevronUp className="h-3.5 w-3.5" />
             ) : (

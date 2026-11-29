@@ -243,6 +243,14 @@ describe("Designner Brand OS — End-to-End Domain & MCP Suite", () => {
       0,
       "Auto-fixed HTML should have zero deterministic failures"
     );
+
+    // CSS custom property font tokens (var(--font-display)) must pass typography check
+    const varFontChecks = runDeterministicChecks(vespera, {
+      content: `<style>:root { --font-display: 'Newsreader', Georgia, serif; } h1 { font-family: var(--font-display); color: #161513; }</style><h1>Draft space cleanly.</h1>`,
+      artifactType: "landing_page",
+    });
+    const typoCheck = varFontChecks.find((c) => c.id === "det-typography");
+    assert.equal(typoCheck?.status, "pass");
   });
 
   it("applies live Studio Coach edits and materializes approved Review Queue proposals", async () => {
@@ -648,12 +656,13 @@ describe("Designner Brand OS — End-to-End Domain & MCP Suite", () => {
     }
   });
 
-  it("evaluates 17-slot Blueprint completeness, extracts deep CSS/DOM signals, and merges enrichments safely", async () => {
+  it("evaluates 21-slot Blueprint completeness, extracts deep CSS/DOM signals, and merges enrichments safely", async () => {
     const vespera = getBrandWorkspace("vespera")!;
     const report = evaluateBlueprintCompleteness(vespera);
-    assert.equal(report.totalSlots, 17);
+    assert.equal(report.totalSlots, 21);
     assert.ok(report.essentialFilled >= 10);
     assert.ok(report.slots.some((s) => s.id === "status-colors" && s.state === "missing"));
+    assert.ok(report.slots.some((s) => s.id === "interaction-states" && s.state === "missing"));
 
     // Deep CSS & DOM extraction
     const richHtml = `<!doctype html>
@@ -697,7 +706,73 @@ describe("Designner Brand OS — End-to-End Domain & MCP Suite", () => {
       sourceUrl: null,
       tagline: vespera.brand.tagline,
       mode: "startup",
-      tasteSummary: vespera.brand.tasteSummary,
+      tasteSummary: {
+        ...vespera.brand.tasteSummary,
+        visualDna: {
+          fontFaceCss: `@font-face { font-family: "Newsreader"; src: url("https://cdn.example.com/newsreader.woff2"); }`,
+          loadedFonts: ["Newsreader", "Plus Jakarta Sans"],
+          gradients: ["linear-gradient(135deg, #F6F3EC 0%, #EAE4D7 100%)"],
+          radiusScale: [
+            { value: "4px", usage: "primary buttons" },
+            { value: "9999px", usage: "pills & badges" },
+          ],
+          spacingRhythm: {
+            baseUnitPx: 8,
+            containerMaxWidth: "1200px",
+            headerHeight: "68px",
+            sectionPaddingY: "72px",
+            cardPadding: "24px",
+            gridGap: "24px",
+          },
+          surfaceBands: [
+            {
+              index: 0,
+              backgroundColor: "rgb(246, 243, 236)",
+              textColor: "rgb(22, 21, 19)",
+              padding: "72px 24px 72px 24px",
+              layout: "hero-centered",
+            },
+            {
+              index: 1,
+              backgroundColor: "rgb(234, 228, 215)",
+              textColor: "rgb(22, 21, 19)",
+              padding: "64px 24px 64px 24px",
+              layout: "card-grid",
+            },
+          ],
+          measuredRecipes: [
+            {
+              tag: "primary_cta",
+              backgroundColor: "rgb(200, 75, 49)",
+              color: "rgb(255, 255, 255)",
+              fontFamily: "Plus Jakarta Sans, sans-serif",
+              fontSize: "14px",
+              fontWeight: "600",
+              lineHeight: "20px",
+              letterSpacing: "0px",
+              padding: "12px 22px",
+              borderRadius: "4px",
+              boxShadow: "none",
+              hoverBackgroundColor: "rgb(176, 60, 38)",
+            },
+          ],
+          componentBlueprints: [
+            {
+              role: "primary_cta",
+              label: "Primary CTA Button",
+              htmlSnippet: `<button>Start Project</button>`,
+              cssSummary: "bg:rgb(200, 75, 49) | radius:4px",
+              hoverSummary: "bg:rgb(176, 60, 38)",
+            },
+            {
+              role: "card",
+              label: "Feature Card",
+              htmlSnippet: `<article><h3>Draft</h3><p>Precision spacing.</p></article>`,
+              cssSummary: "bg:rgb(255, 255, 255) | radius:4px",
+            },
+          ],
+        },
+      },
       rules: [
         {
           category: "color",
@@ -773,6 +848,43 @@ describe("Designner Brand OS — End-to-End Domain & MCP Suite", () => {
       afterReport.slots.some(
         (s) => s.id === "status-colors" && s.state === "observed"
       )
+    );
+    assert.ok(
+      afterReport.slots.some(
+        (s) => s.id === "surfaces-gradients" && s.state === "observed"
+      )
+    );
+    assert.ok(
+      afterReport.slots.some(
+        (s) => s.id === "loaded-webfonts" && s.state === "observed"
+      )
+    );
+    assert.ok(
+      afterReport.slots.some(
+        (s) => s.id === "component-anatomy" && s.state === "observed"
+      )
+    );
+    assert.ok(
+      afterReport.slots.some(
+        (s) => s.id === "interaction-states" && s.state === "observed"
+      )
+    );
+
+    // Compiled CSS tokens must emit captured @font-face, gradients, per-role radii, and container max-width
+    const compiledCss = compileCssTokens(after);
+    assert.ok(compiledCss.includes("@font-face"));
+    assert.ok(compiledCss.includes("--radius-pills-badges: 9999px;"));
+    assert.ok(compiledCss.includes("--brand-gradient-1:"));
+    assert.ok(compiledCss.includes("--container-max-width: 1200px;"));
+
+    // Injected @font-face blocks with variant font names must not cause false-positive typography failures
+    const fontFaceChecks = runDeterministicChecks(after, {
+      content: `<style>@font-face { font-family: "Newsreader Variable"; src: url("https://cdn.example.com/nr.woff2"); } h1 { font-family: "Newsreader Variable", Georgia, serif; color: #161513; }</style><h1>Measured craft.</h1>`,
+      artifactType: "landing_page",
+    });
+    assert.equal(
+      fontFaceChecks.find((c) => c.id === "det-typography")?.status,
+      "pass"
     );
 
     // Exemplar contrast, font fallback & HTML sanitization guards

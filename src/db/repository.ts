@@ -600,8 +600,36 @@ export function updateBrand(
 
 export function deleteBrand(slug: string): boolean {
   const db = getDb();
-  const res = db.prepare("DELETE FROM brands WHERE slug = ?").run(slug);
-  return Number(res.changes ?? 0) > 0;
+  const row = db
+    .prepare("SELECT id FROM brands WHERE slug = ?")
+    .get(slug) as { id?: string } | undefined;
+  if (!row?.id) return false;
+
+  const brandId = String(row.id);
+  db.exec("PRAGMA foreign_keys = ON;");
+  db.exec("BEGIN;");
+  try {
+    const childTables = [
+      "brand_contexts",
+      "brand_rules",
+      "brand_assets",
+      "exemplars",
+      "ingestion_candidates",
+      "review_queue",
+      "verification_runs",
+      "brand_components",
+      "brand_versions",
+    ];
+    for (const table of childTables) {
+      db.prepare(`DELETE FROM ${table} WHERE brand_id = ?`).run(brandId);
+    }
+    const res = db.prepare("DELETE FROM brands WHERE id = ?").run(brandId);
+    db.exec("COMMIT;");
+    return Number(res.changes ?? 0) > 0;
+  } catch (err) {
+    db.exec("ROLLBACK;");
+    throw err;
+  }
 }
 
 export function upsertRule(
@@ -1410,9 +1438,48 @@ export function mergeEnrichmentDraftIntoBrand(
     }
   }
 
-  // Merge non-destructive taste arrays (bannedWords, voiceDo, voiceDont)
+  // Merge non-destructive taste arrays (bannedWords, voiceDo, voiceDont) + upgrade visualDna
+  const prevDna = ws.brand.tasteSummary.visualDna;
+  const nextDna = draft.tasteSummary.visualDna;
+  const mergedVisualDna =
+    prevDna || nextDna
+      ? {
+          ...prevDna,
+          ...nextDna,
+          fontFaceCss: nextDna?.fontFaceCss || prevDna?.fontFaceCss,
+          loadedFonts: nextDna?.loadedFonts?.length
+            ? nextDna.loadedFonts
+            : prevDna?.loadedFonts,
+          sectionScreenshotDataUrl:
+            nextDna?.sectionScreenshotDataUrl ?? prevDna?.sectionScreenshotDataUrl,
+          contrastBandScreenshotDataUrl:
+            nextDna?.contrastBandScreenshotDataUrl ??
+            prevDna?.contrastBandScreenshotDataUrl,
+          measuredRecipes: nextDna?.measuredRecipes?.length
+            ? nextDna.measuredRecipes
+            : prevDna?.measuredRecipes,
+          gradients: nextDna?.gradients?.length
+            ? nextDna.gradients
+            : prevDna?.gradients,
+          surfaceBands: nextDna?.surfaceBands?.length
+            ? nextDna.surfaceBands
+            : prevDna?.surfaceBands,
+          radiusScale: nextDna?.radiusScale?.length
+            ? nextDna.radiusScale
+            : prevDna?.radiusScale,
+          spacingRhythm: nextDna?.spacingRhythm ?? prevDna?.spacingRhythm,
+          componentBlueprints: nextDna?.componentBlueprints?.length
+            ? nextDna.componentBlueprints
+            : prevDna?.componentBlueprints,
+          areaWeightedPalette: nextDna?.areaWeightedPalette?.length
+            ? nextDna.areaWeightedPalette
+            : prevDna?.areaWeightedPalette,
+        }
+      : undefined;
+
   const mergedTaste: TasteSummary = {
     ...ws.brand.tasteSummary,
+    visualDna: mergedVisualDna,
     bannedWords: [
       ...new Set([
         ...ws.brand.tasteSummary.bannedWords,

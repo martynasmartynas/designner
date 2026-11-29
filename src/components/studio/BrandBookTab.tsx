@@ -4,7 +4,9 @@ import React, { useEffect, useState } from "react";
 import {
   Check,
   CheckCircle2,
+  Copy,
   Eye,
+  Loader2,
   Play,
   Plus,
   Save,
@@ -53,6 +55,60 @@ export function BrandBookTab({
   const [assetSvg, setAssetSvg] = useState("");
   const [assetGuidance, setAssetGuidance] = useState("");
   const [assetDoNot, setAssetDoNot] = useState("");
+
+  // Espresso SVG Generator state
+  const [showSvgGen, setShowSvgGen] = useState(false);
+  const [svgPrompt, setSvgPrompt] = useState(
+    `Minimal geometric icon for ${workspace.brand.name}`
+  );
+  const [generatingSvg, setGeneratingSvg] = useState(false);
+  const [generatedSvg, setGeneratedSvg] = useState("");
+  const [svgGenError, setSvgGenError] = useState<string | null>(null);
+  const [copiedSvg, setCopiedSvg] = useState(false);
+
+  const handleGenerateBrandSvg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!svgPrompt.trim()) return;
+    setGeneratingSvg(true);
+    setSvgGenError(null);
+    try {
+      const res = await fetch(`/api/brands/${workspace.brand.slug}/svg`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: svgPrompt.trim(),
+          contextSlug: activeContextSlug,
+        }),
+      });
+      const data = (await res.json()) as { svg?: string; error?: string };
+      if (!res.ok || !data.svg) {
+        setSvgGenError(data.error || "Failed to generate SVG.");
+        return;
+      }
+      setGeneratedSvg(data.svg);
+    } catch {
+      setSvgGenError("Network error while calling SVG generator.");
+    } finally {
+      setGeneratingSvg(false);
+    }
+  };
+
+  const handleSaveGeneratedSvg = async () => {
+    if (!generatedSvg) return;
+    await onPatchBrand({
+      action: "upsert_asset",
+      asset: {
+        kind: "logo_mark" as AssetKind,
+        title: svgPrompt.trim().slice(0, 60) || `${workspace.brand.name} Generated SVG`,
+        mimeType: "image/svg+xml",
+        content: generatedSvg,
+        usageGuidance: `Generated on-brand SVG via Espresso for: ${svgPrompt.trim()}`,
+        doNotRules: "Preserve brand palette and aspect ratio.",
+      },
+    });
+    setGeneratedSvg("");
+    setShowSvgGen(false);
+  };
 
   // Add Exemplar form state
   const [showAddExemplar, setShowAddExemplar] = useState(false);
@@ -658,14 +714,119 @@ export function BrandBookTab({
               <code className="font-spec">search_brand_assets</code>.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowAddAsset((v) => !v)}
-            className="flex items-center gap-1.5 rounded-lg border border-[#111113] px-3 py-1.5 font-spec text-[11px] hover:bg-[#111113] hover:text-white"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add SVG Mark
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowSvgGen((v) => !v);
+                setShowAddAsset(false);
+              }}
+              className="flex items-center gap-1.5 rounded-lg bg-[#5B52D6] px-3 py-1.5 font-spec text-[11px] font-medium text-white hover:opacity-90"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Generate Brand SVG
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddAsset((v) => !v);
+                setShowSvgGen(false);
+              }}
+              className="flex items-center gap-1.5 rounded-lg border border-[#111113] px-3 py-1.5 font-spec text-[11px] hover:bg-[#111113] hover:text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add SVG Mark
+            </button>
+          </div>
         </div>
+
+        {showSvgGen && (
+          <div className="mb-5 space-y-3 rounded-lg border border-[#5B52D6]/40 bg-[#FAFAFA] p-4">
+            <div className="flex items-center justify-between">
+              <span className="font-spec text-[10px] font-semibold uppercase tracking-wider text-[#5B52D6]">
+                Espresso On-Brand SVG Generator (uses {workspace.brand.name} palette &amp; style)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowSvgGen(false)}
+                className="text-[#8E8E98] hover:text-[#111113]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleGenerateBrandSvg(e)}
+              className="flex flex-col gap-2 sm:flex-row"
+            >
+              <input
+                type="text"
+                required
+                value={svgPrompt}
+                onChange={(e) => setSvgPrompt(e.target.value)}
+                placeholder="Describe any icon, mark, or illustration (e.g. connected workflow nodes)"
+                className="flex-1 rounded-lg border border-[#E6E6EA] bg-white px-3 py-2 text-xs text-[#111113] focus:border-[#111113] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={generatingSvg || !svgPrompt.trim()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#111113] px-4 py-2 text-xs font-medium text-white hover:opacity-90 disabled:opacity-60"
+              >
+                {generatingSvg ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>{generatingSvg ? "Generating..." : "Generate SVG"}</span>
+              </button>
+            </form>
+
+            {svgGenError && (
+              <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {svgGenError}
+              </div>
+            )}
+
+            {generatedSvg && (
+              <div className="space-y-3 rounded-lg border border-[#E6E6EA] bg-white p-4">
+                <div
+                  className="flex min-h-[160px] items-center justify-center rounded-md border border-[#F0F0F3] p-4 [&_svg]:max-h-[140px] [&_svg]:max-w-full"
+                  style={{
+                    backgroundImage:
+                      "radial-gradient(#E6E6EA 1px, transparent 1px)",
+                    backgroundSize: "12px 12px",
+                  }}
+                  dangerouslySetInnerHTML={{ __html: generatedSvg }}
+                />
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(generatedSvg);
+                      setCopiedSvg(true);
+                      setTimeout(() => setCopiedSvg(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#E6E6EA] bg-white px-3 py-1.5 text-xs text-[#111113] hover:border-[#111113]"
+                  >
+                    {copiedSvg ? (
+                      <Check className="h-3.5 w-3.5 text-[#15803D]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>{copiedSvg ? "Copied!" : "Copy SVG"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveGeneratedSvg()}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#5B52D6] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-60"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>Save to Brand Assets</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {showAddAsset && (
           <form

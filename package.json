@@ -8,6 +8,7 @@
     "start": "next start",
     "mcp": "tsx src/mcp/server.ts",
     "designner": "tsx src/cli/index.ts",
+    "eval": "tsx scripts/eval-make.ts",
     "seed": "tsx src/db/seed.ts",
     "test": "tsx --test src/lib/__tests__/*.test.ts",
     "typecheck": "tsc --noEmit"

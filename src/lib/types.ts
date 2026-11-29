@@ -49,6 +49,87 @@ export const VoiceSliderSchema = z.object({
 });
 export type VoiceSlider = z.infer<typeof VoiceSliderSchema>;
 
+export const MeasuredElementRecipeSchema = z.object({
+  tag: z.string(),
+  backgroundColor: z.string(),
+  backgroundImage: z.string().optional(),
+  color: z.string(),
+  fontFamily: z.string(),
+  fontSize: z.string(),
+  fontWeight: z.string(),
+  lineHeight: z.string(),
+  letterSpacing: z.string(),
+  textTransform: z.string().optional(),
+  padding: z.string().optional(),
+  gap: z.string().optional(),
+  height: z.string().optional(),
+  border: z.string().optional(),
+  borderRadius: z.string(),
+  boxShadow: z.string(),
+  backdropFilter: z.string().optional(),
+  maxWidth: z.string().optional(),
+  hoverBackgroundColor: z.string().optional(),
+  hoverColor: z.string().optional(),
+  hoverBorderColor: z.string().optional(),
+  hoverBoxShadow: z.string().optional(),
+  hoverTransform: z.string().optional(),
+  transition: z.string().optional(),
+});
+export type MeasuredElementRecipe = z.infer<typeof MeasuredElementRecipeSchema>;
+
+export const ComponentBlueprintSchema = z.object({
+  role: z.string(),
+  label: z.string(),
+  htmlSnippet: z.string(),
+  cssSummary: z.string(),
+  hoverSummary: z.string().optional(),
+});
+export type ComponentBlueprint = z.infer<typeof ComponentBlueprintSchema>;
+
+export const SurfaceBandSchema = z.object({
+  index: z.number(),
+  backgroundColor: z.string(),
+  backgroundImage: z.string().optional(),
+  textColor: z.string(),
+  padding: z.string(),
+  layout: z.string(),
+});
+export type SurfaceBand = z.infer<typeof SurfaceBandSchema>;
+
+export const VisualDnaSchema = z.object({
+  fontFaceCss: z.string().optional(),
+  loadedFonts: z.array(z.string()).optional(),
+  sectionScreenshotDataUrl: z.string().nullable().optional(),
+  contrastBandScreenshotDataUrl: z.string().nullable().optional(),
+  measuredRecipes: z.array(MeasuredElementRecipeSchema).optional(),
+  gradients: z.array(z.string()).optional(),
+  surfaceBands: z.array(SurfaceBandSchema).optional(),
+  radiusScale: z
+    .array(z.object({ value: z.string(), usage: z.string() }))
+    .optional(),
+  spacingRhythm: z
+    .object({
+      baseUnitPx: z.number(),
+      containerMaxWidth: z.string().optional(),
+      headerHeight: z.string().optional(),
+      sectionPaddingY: z.string().optional(),
+      cardPadding: z.string().optional(),
+      gridGap: z.string().optional(),
+    })
+    .optional(),
+  componentBlueprints: z.array(ComponentBlueprintSchema).optional(),
+  areaWeightedPalette: z
+    .array(
+      z.object({
+        hex: z.string(),
+        role: z.string(),
+        areaPct: z.number(),
+      })
+    )
+    .optional(),
+});
+export type VisualDna = z.infer<typeof VisualDnaSchema>;
+
 export const TasteSummarySchema = z.object({
   philosophy: z.string(),
   audience: z.string(),
@@ -69,6 +150,7 @@ export const TasteSummarySchema = z.object({
       siteComplexity: z.enum(["minimal", "moderate", "rich"]),
     })
     .optional(),
+  visualDna: VisualDnaSchema.optional(),
 });
 export type TasteSummary = z.infer<typeof TasteSummarySchema>;
 

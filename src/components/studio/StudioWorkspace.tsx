@@ -6,7 +6,6 @@ import {
   ArrowUpRight,
   BookOpen,
   Bot,
-  Building2,
   Check,
   ChevronsUpDown,
   Database,
@@ -16,20 +15,18 @@ import {
   KeyRound,
   Loader2,
   MessageCircle,
-  MoreHorizontal,
   Plus,
   Send,
   ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
-import type { Brand, BrandMode, FullBrandWorkspace } from "@/lib/types";
+import type { Brand, FullBrandWorkspace } from "@/lib/types";
 import {
   buildApiHeaders,
   getSessionGeminiKey,
   setSessionGeminiKey,
 } from "../GeminiKeyStore";
-import { DeleteBrandButton } from "../DeleteBrandButton";
 import { BrandBookTab } from "./BrandBookTab";
 import { RulesGovernanceTab } from "./RulesGovernanceTab";
 import { PlaygroundVerifyTab } from "./PlaygroundVerifyTab";
@@ -70,7 +67,6 @@ export function StudioWorkspace({
 
   // Shell chrome UI state
   const [showBrandSwitcher, setShowBrandSwitcher] = useState(false);
-  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showCoachBar, setShowCoachBar] = useState(false);
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(
@@ -159,23 +155,6 @@ export function StudioWorkspace({
       setCoachBusy(false);
     }
   };
-
-  const toggleGovernanceMode = (mode: BrandMode) => {
-    void handlePatchBrand({ action: "update_brand", mode });
-  };
-
-  const tabBreadcrumb =
-    activeTab === "book"
-      ? { folder: workspace.brand.slug, file: "brand-book.md" }
-      : activeTab === "delivery"
-        ? { folder: "delivery", file: "SKILL.md" }
-        : activeTab === "queue"
-          ? { folder: "governance", file: "review-queue.md" }
-          : activeTab === "rules"
-            ? { folder: "governance", file: "rules-registry.md" }
-            : activeTab === "versions"
-              ? { folder: "governance", file: "changelog.md" }
-              : { folder: "governance", file: "before-after-lab.md" };
 
   const brandInitial = workspace.brand.name.trim().charAt(0).toUpperCase() || "D";
   const brandsForSwitcher =
@@ -411,23 +390,11 @@ export function StudioWorkspace({
 
       {/* 2. Right Main Document Canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col bg-white">
-        {/* Top Breadcrumb Bar */}
+        {/* Top Action Bar */}
         <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#F2F2F5] px-6">
           <div className="flex min-w-0 items-center gap-2 text-[13px]">
-            <span className="truncate text-[#8E8E98]">
-              {tabBreadcrumb.folder}
-            </span>
-            <span className="text-[#D4D4DC]">/</span>
-            <span className="truncate font-medium text-[#111113]">
-              {tabBreadcrumb.file}
-            </span>
-            {activeContextSlug && (
-              <span className="ml-1 rounded-full bg-[#ECEAFE] px-2 py-0.5 text-[11px] font-medium text-[#5B52D6]">
-                {activeContextSlug}
-              </span>
-            )}
             {saving && (
-              <span className="ml-2 inline-flex items-center gap-1 text-[11px] text-[#8E8E98]">
+              <span className="inline-flex items-center gap-1 text-[11px] text-[#8E8E98]">
                 <Loader2 className="h-3 w-3 animate-spin" /> Saving
               </span>
             )}
@@ -443,14 +410,6 @@ export function StudioWorkspace({
               <span>Share Portal</span>
               <ArrowUpRight className="h-3 w-3" />
             </Link>
-            <button
-              type="button"
-              onClick={() => setShowMoreMenu((v) => !v)}
-              title="Workspace options"
-              className="rounded-md p-1.5 text-[#6E6E77] transition-colors hover:bg-[#F4F4F6] hover:text-[#111113]"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
 
             <button
               type="button"
@@ -464,88 +423,6 @@ export function StudioWorkspace({
             >
               <MessageCircle className="h-4 w-4" />
             </button>
-
-            {showMoreMenu && (
-              <div className="absolute right-0 top-10 z-40 w-72 rounded-xl border border-[#E6E6EA] bg-white p-3 shadow-[0_12px_32px_rgba(0,0,0,0.08)]">
-                <div className="mb-2 text-[11px] font-medium text-[#8E8E98]">
-                  Governance Mode
-                </div>
-                <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#F4F4F6] p-1 text-[11px] font-medium">
-                  <button
-                    type="button"
-                    onClick={() => toggleGovernanceMode("startup")}
-                    className={`rounded-md py-1.5 transition-colors ${
-                      workspace.brand.mode === "startup"
-                        ? "bg-white text-[#111113] shadow-xs"
-                        : "text-[#6E6E77] hover:text-[#111113]"
-                    }`}
-                  >
-                    Startup
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleGovernanceMode("enterprise")}
-                    className={`inline-flex items-center justify-center gap-1 rounded-md py-1.5 transition-colors ${
-                      workspace.brand.mode === "enterprise"
-                        ? "bg-white text-[#111113] shadow-xs"
-                        : "text-[#6E6E77] hover:text-[#111113]"
-                    }`}
-                  >
-                    <Building2 className="h-3 w-3" /> Enterprise
-                  </button>
-                </div>
-
-                {workspace.contexts.length > 0 && (
-                  <div className="mt-3 border-t border-[#F0F0F3] pt-3">
-                    <div className="mb-1.5 text-[11px] font-medium text-[#8E8E98]">
-                      Active Context Lens
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setActiveContextSlug(null)}
-                        className={`rounded-md px-2 py-1 text-[11px] font-medium ${
-                          activeContextSlug === null
-                            ? "bg-[#111113] text-white"
-                            : "bg-[#F4F4F6] text-[#5C5C66]"
-                        }`}
-                      >
-                        Root
-                      </button>
-                      {workspace.contexts.map((ctx) => (
-                        <button
-                          key={ctx.id}
-                          type="button"
-                          onClick={() => setActiveContextSlug(ctx.slug)}
-                          className={`rounded-md px-2 py-1 text-[11px] font-medium ${
-                            activeContextSlug === ctx.slug
-                              ? "bg-[#5B52D6] text-white"
-                              : "bg-[#F4F4F6] text-[#5C5C66]"
-                          }`}
-                        >
-                          {ctx.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="mt-3 flex items-center justify-between border-t border-[#F0F0F3] pt-3">
-                  <DeleteBrandButton
-                    slug={workspace.brand.slug}
-                    brandName={workspace.brand.name}
-                    redirectHome
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowMoreMenu(false)}
-                    className="text-[11px] text-[#8E8E98] hover:text-[#111113]"
-                  >
-                    Close
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         </header>
 
@@ -603,8 +480,12 @@ export function StudioWorkspace({
         )}
 
         {/* Main Scrollable Document Area */}
-        <main className="flex-1 overflow-y-auto px-6 py-7 pb-24 sm:px-10">
-          <div className="mx-auto max-w-[960px]">
+        <main className="flex-1 overflow-y-auto px-6 py-7 pb-24 sm:px-8">
+          <div
+            className={
+              activeTab === "playground" ? "w-full" : "mx-auto max-w-[960px]"
+            }
+          >
             {/* Compact Document Title Header */}
             <div className="mb-6 flex flex-wrap items-baseline justify-between gap-3 border-b border-[#F0F0F3] pb-4">
               <div>

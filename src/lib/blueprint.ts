@@ -81,6 +81,14 @@ export const DESIGN_SYSTEM_BLUEPRINT: BlueprintSlotDefinition[] = [
     tier: "essential",
   },
   {
+    id: "surfaces-gradients",
+    pillar: "foundations",
+    pillarLabel: "2. Visual Foundations",
+    name: "Surfaces, Gradients & Band Rhythm",
+    description: "Light/dark/tinted section alternation, gradient stops, and card surface layering.",
+    tier: "essential",
+  },
+  {
     id: "status-colors",
     pillar: "foundations",
     pillarLabel: "2. Visual Foundations",
@@ -105,6 +113,14 @@ export const DESIGN_SYSTEM_BLUEPRINT: BlueprintSlotDefinition[] = [
     tier: "essential",
   },
   {
+    id: "loaded-webfonts",
+    pillar: "foundations",
+    pillarLabel: "2. Visual Foundations",
+    name: "Executable Webfonts & Measured Type",
+    description: "Real @font-face declarations or verified loaded webfont files plus measured heading/body scale.",
+    tier: "essential",
+  },
+  {
     id: "spacing-grid",
     pillar: "foundations",
     pillarLabel: "2. Visual Foundations",
@@ -117,7 +133,7 @@ export const DESIGN_SYSTEM_BLUEPRINT: BlueprintSlotDefinition[] = [
     pillar: "foundations",
     pillarLabel: "2. Visual Foundations",
     name: "Shape, Borders & Elevation",
-    description: "Border-radius scale, hairlines, and shadow/flat-surface rules.",
+    description: "Per-role border-radius scale (button/card/pill), hairlines, and shadow/flat-surface rules.",
     tier: "essential",
   },
   {
@@ -155,6 +171,22 @@ export const DESIGN_SYSTEM_BLUEPRINT: BlueprintSlotDefinition[] = [
     name: "Core UI Components & Code Connect",
     description: "Button, Card, Input, Nav specs with props, a11y, and import paths.",
     tier: "essential",
+  },
+  {
+    id: "component-anatomy",
+    pillar: "components",
+    pillarLabel: "4. Components & Patterns",
+    name: "Live Component Recipes & Anatomy",
+    description: "Measured CSS recipes and concrete HTML/JSX component code grounded in the live site.",
+    tier: "essential",
+  },
+  {
+    id: "interaction-states",
+    pillar: "components",
+    pillarLabel: "4. Components & Patterns",
+    name: "Interactive States (:hover / :focus)",
+    description: "Observed hover fill, shadow, border, and transform states on buttons and cards.",
+    tier: "extended",
   },
   {
     id: "exemplars",
@@ -253,6 +285,35 @@ export function evaluateBlueprintCompleteness(
         };
       }
 
+      case "surfaces-gradients": {
+        const gradients = taste.visualDna?.gradients ?? [];
+        const bands = taste.visualDna?.surfaceBands ?? [];
+        const surfaceRules = rules.filter(
+          (r) =>
+            (r.category === "color" &&
+              /(surface|card|gradient|band|bg|canvas)/i.test(
+                `${r.key} ${r.name} ${String(r.value.role || "")}`
+              )) ||
+            /gradient/i.test(JSON.stringify(r.value))
+        );
+        if (gradients.length > 0 || bands.length >= 2) {
+          return {
+            state: "observed",
+            evidence: `${bands.length} section band(s) · ${gradients.length} gradient(s) captured`,
+          };
+        }
+        if (surfaceRules.length >= 2) {
+          return {
+            state: "inferred",
+            evidence: `${surfaceRules.length} surface token(s) (no live band/gradient capture yet)`,
+          };
+        }
+        return {
+          state: "missing",
+          evidence: "Capture live site or add surface layering & gradient tokens",
+        };
+      }
+
       case "status-colors": {
         const statusRules = rules.filter(
           (r) =>
@@ -286,6 +347,31 @@ export function evaluateBlueprintCompleteness(
         return {
           state: stateFromOrigins(typeRules.map((r) => r.origin)),
           evidence: `${typeRules.length} typography level(s) defined`,
+        };
+      }
+
+      case "loaded-webfonts": {
+        const hasFontFace = Boolean(taste.visualDna?.fontFaceCss?.includes("@font-face"));
+        const loadedFonts = taste.visualDna?.loadedFonts ?? [];
+        const measuredHeadings = (taste.visualDna?.measuredRecipes ?? []).filter((r) =>
+          /^(h1|h2|h3|body_copy)$/i.test(r.tag)
+        );
+        if (hasFontFace || loadedFonts.length > 0) {
+          return {
+            state: "observed",
+            evidence: `${hasFontFace ? "@font-face captured" : `${loadedFonts.length} loaded font(s)`}${measuredHeadings.length ? ` · ${measuredHeadings.length} measured text roles` : ""}`,
+          };
+        }
+        const typeRules = rules.filter((r) => r.category === "typography");
+        if (typeRules.some((r) => r.value.fontFamily)) {
+          return {
+            state: "inferred",
+            evidence: "Font family names known (missing captured @font-face files)",
+          };
+        }
+        return {
+          state: "missing",
+          evidence: "No @font-face declarations or verified loaded webfont files",
         };
       }
 
@@ -372,6 +458,56 @@ export function evaluateBlueprintCompleteness(
         return {
           state: hasImports ? "observed" : "inferred",
           evidence: `${active.length} active component(s)${hasImports ? " with Code Connect paths" : ""}`,
+        };
+      }
+
+      case "component-anatomy": {
+        const blueprints = taste.visualDna?.componentBlueprints ?? [];
+        const recipes = taste.visualDna?.measuredRecipes ?? [];
+        const codedComponents = components.filter(
+          (c) => c.status !== "deprecated" && c.exampleCode.trim().length >= 30
+        );
+        if (blueprints.length >= 2 || (recipes.length >= 5 && codedComponents.length >= 2)) {
+          return {
+            state: "observed",
+            evidence: `${blueprints.length} DOM blueprint(s) · ${recipes.length} measured recipes · ${codedComponents.length} coded component(s)`,
+          };
+        }
+        if (recipes.length >= 2 || codedComponents.length >= 1) {
+          return {
+            state: "inferred",
+            evidence: `${recipes.length} recipe(s) · ${codedComponents.length} coded component(s)`,
+          };
+        }
+        return {
+          state: "missing",
+          evidence: "No measured component CSS recipes or concrete HTML/JSX anatomy",
+        };
+      }
+
+      case "interaction-states": {
+        const recipesWithHover = (taste.visualDna?.measuredRecipes ?? []).filter(
+          (r) =>
+            Boolean(
+              r.hoverBackgroundColor ||
+                r.hoverBorderColor ||
+                r.hoverBoxShadow ||
+                r.hoverTransform ||
+                r.hoverColor
+            )
+        );
+        const blueprintsWithHover = (taste.visualDna?.componentBlueprints ?? []).filter(
+          (b) => Boolean(b.hoverSummary)
+        );
+        if (recipesWithHover.length > 0 || blueprintsWithHover.length > 0) {
+          return {
+            state: "observed",
+            evidence: `${Math.max(recipesWithHover.length, blueprintsWithHover.length)} component hover/focus state(s) captured`,
+          };
+        }
+        return {
+          state: "missing",
+          evidence: "No observed :hover / :focus-visible interaction deltas yet",
         };
       }
 

@@ -165,6 +165,7 @@ const GeminiOnboardingSchema = z.object({
         usageDont: z.string().default(""),
         a11yRequirements: z.string().default(""),
         tokenKeys: z.array(z.string()).default([]),
+        exampleCode: z.string().default(""),
       })
     )
     .optional(),
@@ -323,16 +324,15 @@ function buildDeterministicDraft(
 
   const assets: OnboardingDraft["assets"] = [];
   if (signals?.inlineSvgs.length) {
-    for (const svg of signals.inlineSvgs.slice(0, 2)) {
-      assets.push({
-        kind: assets.length === 0 ? "logo_primary" : "logo_mark",
-        title: svg.title,
-        mimeType: "image/svg+xml",
-        content: svg.svg,
-        usageGuidance: `Extracted directly from ${signals.url}. Preserve aspect ratio and clear space.`,
-        doNotRules: "Do not recolor or apply drop shadows.",
-      });
-    }
+    const primarySvg = signals.inlineSvgs[0];
+    assets.push({
+      kind: "logo_primary",
+      title: primarySvg.title,
+      mimeType: "image/svg+xml",
+      content: primarySvg.svg,
+      usageGuidance: `Extracted directly from ${signals.url}. Preserve aspect ratio and clear space.`,
+      doNotRules: "Do not recolor or apply drop shadows.",
+    });
   } else {
     assets.push({
       kind: "logo_primary",
@@ -698,6 +698,25 @@ function mergeExtractedSignals(
     ].slice(0, 120),
     colors: mergedColors.slice(0, 24),
     fonts: dedup(base.fonts, incoming.fonts).slice(0, 20),
+    fontFaceCss: base.fontFaceCss || incoming.fontFaceCss,
+    loadedFonts: dedup(base.loadedFonts, incoming.loadedFonts).slice(0, 14),
+    computedStyles: base.computedStyles?.length
+      ? base.computedStyles
+      : incoming.computedStyles,
+    gradients: dedup(base.gradients, incoming.gradients).slice(0, 12),
+    surfaceBands: base.surfaceBands?.length
+      ? base.surfaceBands
+      : incoming.surfaceBands,
+    radiusScale: base.radiusScale?.length
+      ? base.radiusScale
+      : incoming.radiusScale,
+    spacingRhythm: base.spacingRhythm ?? incoming.spacingRhythm,
+    componentBlueprints: base.componentBlueprints?.length
+      ? base.componentBlueprints
+      : incoming.componentBlueprints,
+    areaWeightedPalette: base.areaWeightedPalette?.length
+      ? base.areaWeightedPalette
+      : incoming.areaWeightedPalette,
     fontSizes: dedup(base.fontSizes, incoming.fontSizes).slice(0, 18),
     lineHeights: dedup(base.lineHeights, incoming.lineHeights).slice(0, 14),
     shadows: dedup(base.shadows, incoming.shadows).slice(0, 12),
@@ -748,6 +767,9 @@ export async function analyzeOnboarding(
   const pagesCrawled: string[] = [];
   const visionImages: InlineImagePart[] = [];
   let previewDataUrl: string | null = null;
+  let sectionScreenshotDataUrl: string | null = null;
+  let contrastBandScreenshotDataUrl: string | null = null;
+  let tavilyResearch: string | null = null;
 
   // 1. Website URL crawl (can be combined with files & pasted text!)
   if (req.url?.trim()) {
@@ -759,6 +781,15 @@ export async function analyzeOnboarding(
     visionImages.push(...crawl.imagesForVision);
     if (crawl.capturedScreenshotDataUrl) {
       previewDataUrl = crawl.capturedScreenshotDataUrl;
+    }
+    if (crawl.sectionScreenshotDataUrl) {
+      sectionScreenshotDataUrl = crawl.sectionScreenshotDataUrl;
+    }
+    if (crawl.contrastBandScreenshotDataUrl) {
+      contrastBandScreenshotDataUrl = crawl.contrastBandScreenshotDataUrl;
+    }
+    if (crawl.tavilyIntel) {
+      tavilyResearch = crawl.tavilyIntel;
     }
   }
 
@@ -865,6 +896,23 @@ export async function analyzeOnboarding(
       crawlStatus = "ok";
       pagesCrawled.push(file.name);
     } else if (lowerName.endsWith(".pdf") || file.mimeType === "application/pdf") {
+      // Attach PDF natively to Gemini multimodal input so it reads visual slides, swatches, gradients, and diagrams!
+      const cleanedB64 = file.content.replace(/^data:[^;]+;base64,/, "").trim();
+      const looksBase64 =
+        /^[A-Za-z0-9+/=\s]+$/.test(cleanedB64.slice(0, 200)) &&
+        cleanedB64.length >= 120 &&
+        cleanedB64.length <= 12_000_000;
+      if (looksBase64) {
+        visionImages.push({
+          mimeType: "application/pdf",
+          base64Data: cleanedB64,
+          label: `Brand Guidelines PDF: ${file.name}`,
+        });
+        crawlMessages.push(`Attached ${file.name} for Gemini multimodal PDF reading.`);
+        crawlStatus = "ok";
+        pagesCrawled.push(file.name);
+      }
+
       const pdfRes = parseBrandPdfOrDoc(
         file.content,
         file.name,
@@ -876,9 +924,13 @@ export async function analyzeOnboarding(
           `Extracted ${pdfRes.signals.colors.length} colors & ${pdfRes.signals.fonts.length} fonts from ${file.name}.`
         );
         crawlStatus = "ok";
-        pagesCrawled.push(file.name);
+        if (!pagesCrawled.includes(file.name)) pagesCrawled.push(file.name);
       }
-      uploadedTextNotes.push(`--- Brand PDF: ${file.name} ---\n${pdfRes.extractedText.slice(0, 6000)}`);
+      if (pdfRes.extractedText.trim().length > 40) {
+        uploadedTextNotes.push(
+          `--- Brand PDF: ${file.name} ---\n${pdfRes.extractedText.slice(0, 6000)}`
+        );
+      }
     } else if (
       file.mimeType.startsWith("text/") ||
       /\.(md|txt)$/i.test(file.name)
@@ -909,15 +961,22 @@ export async function analyzeOnboarding(
             title: signals.title,
             description: signals.description,
             siteComplexity: signals.siteComplexity,
-            cssVariables: signals.cssVariables.slice(0, 60),
+            cssVariables: signals.cssVariables.slice(0, 80),
+            areaWeightedPalette: signals.areaWeightedPalette ?? [],
             rankedColors: signals.colors.slice(0, 16),
+            loadedFonts: signals.loadedFonts ?? [],
             fonts: signals.fonts,
             fontSizes: signals.fontSizes ?? [],
             lineHeights: signals.lineHeights ?? [],
             shadows: signals.shadows ?? [],
+            gradients: signals.gradients ?? [],
+            surfaceBands: signals.surfaceBands ?? [],
+            radiusScale: signals.radiusScale ?? [],
+            spacingRhythm: signals.spacingRhythm ?? null,
             containerWidths: signals.containerWidths ?? [],
             hasDarkMode: signals.hasDarkMode ?? false,
             computedBrowserStyles: signals.computedStyles ?? [],
+            componentBlueprints: signals.componentBlueprints ?? [],
             componentSignatures: signals.componentSignatures ?? [],
             easings: signals.easings,
             durations: signals.durations,
@@ -929,24 +988,25 @@ export async function analyzeOnboarding(
           }
         : null,
       interview: req.interview ?? null,
+      tavilyWebIntelligence: tavilyResearch,
       additionalNotes: uploadedTextNotes.join("\n\n").slice(0, 8000),
     };
 
     const prompt = `You are a Principal Brand Director & Design Systems Architect.
-Analyze these brand materials (which may range from a sparse 1-page site or a few notes to a detailed multi-page brand site and visual screenshots) and codify a complete, unmistakable, agent-executable Brand & Design System.
+Analyze these brand materials (including live rendered desktop screenshots across multiple bands, CORS-free CSS variables, pixel-area weighted colors, loaded webfonts, measured computed CSS recipes with :hover states, and pruned DOM component blueprints) and codify an unmistakable, pixel-faithful, agent-executable Brand & Design System.
 
 CRITICAL TASKS:
-1. Fill the Canonical 17-Slot Design System Blueprint as thoroughly as the evidence supports:
-   - Colors: core palette (background, surface, border/hairline, ink, accent) + surface-area proportions summing to 100%, PLUS semantic status colors (success/error) if appropriate.
-   - Typography: display, body, and mono hierarchy with concrete fontFamily, scaleRem, lineHeight, and letterSpacing.
-   - Spacing, Grid & Shape: emit BOTH a spacing/container grid rule (base unit, max-width) AND a shape/elevation rule (border-radius scale, hairlines or box-shadow).
-   - Motion & Imagery: exact cubic-bezier + durationMs, and imagery/iconography art direction.
+1. Fill the Canonical 21-Slot Design System Blueprint as thoroughly as the evidence supports:
+   - Colors & Proportions: prioritize "areaWeightedPalette" and the real rendered screenshots over raw CSS frequency noise! Include canvas background, secondary surface, border/hairline, primary/secondary ink, primary accent, PLUS observed brand gradients (e.g. hero/CTA/logo gradients) and semantic status colors where appropriate.
+   - Typography: ground display, body, and mono rules strictly in "loadedFonts" and "computedBrowserStyles" (h1, h2, h3, body_copy, nav_link) with exact fontFamily, fontSize, fontWeight, lineHeight, and letterSpacing.
+   - Spacing, Grid, Shape & Elevation: emit BOTH a spacing/container grid rule (using measured spacingRhythm: maxWidth, sectionPaddingY, cardPadding, gridGap) AND a per-role shape/elevation rule explicitly separating buttonRadius, cardRadius, badgeRadius (e.g. 9999px pills), hairlines, and exact box-shadow recipes.
+   - Motion & Visual Motifs: exact cubic-bezier + durationMs, PLUS concrete imagery/diagram/iconography motifs observed in the screenshots (e.g. connected node diagrams, pill badges with status dots, tactile inset borders, dark/light section rhythm).
    - Voice & Banned Lexicon: concrete Do/Don't rules, register sliders, and specific banned AI clichés.
-   - Core UI Components: populate "components" with 2-4 starter UI components observed or clearly implied by the site (e.g., PrimaryButton, SurfaceCard, TextInput) including usageDo, usageDont, a11yRequirements, and linked tokenKeys.
+   - Core UI Components WITH REAL CODE: populate "components" with 3-5 core UI components observed on the site (e.g. PrimaryCTAButton, SecondaryButton, AnnouncementPill, FeatureCard, TopNavbar). For EVERY component, fill "exampleCode" with a concise, exact, self-contained HTML+inline-CSS (or styled markup) recipe faithfully matching the measured computed styles, radii, borders, shadows, gradients, and hover states from "computedBrowserStyles" and "componentBlueprints" — NEVER leave exampleCode empty!
 2. Disentangle Signal vs. Noise: Classify findings into:
-   - "observed": real intentional brand choices directly present in the materials
-   - "inferred": coherent design decisions synthesized or consolidated where materials were sparse or inconsistent (e.g., merging near-duplicate grays, inferring motion curves)
-   - "filtered_noise": shortcuts, accidental CSS framework defaults (e.g., stray Tailwind blue, fallback Arial), or generic marketing fluff that should NOT carry forward.
+   - "observed": real intentional brand choices directly present in the screenshots/computed styles
+   - "inferred": coherent design decisions synthesized where materials were sparse
+   - "filtered_noise": shortcuts, accidental CSS framework defaults, or generic marketing fluff that should NOT carry forward.
 3. Balance Flexibility & Structure: Recommend "startup" mode for compact teams or "enterprise" mode for multi-product organizations.
 4. Provide explicit "guidance" (why & how an agent uses each rule) and "antiPattern" (what to avoid) for every rule.
 5. ${signals?.inlineSvgs.length ? "Logos were already extracted from HTML; leave generatedSvgLogo empty unless helpful." : "Generate a crisp, minimal inline <svg> brand mark/wordmark in generatedSvgLogo matching the palette."}
@@ -1004,7 +1064,8 @@ Return ONLY valid JSON matching this structure:
     "usageDo": string,
     "usageDont": string,
     "a11yRequirements": string,
-    "tokenKeys": string[]
+    "tokenKeys": string[],
+    "exampleCode": "Exact reusable HTML+CSS or JSX snippet reproducing this component's measured radii, padding, borders, shadows, colors, typography, and hover state"
   }],
   "generatedSvgLogo": "<svg ...>...</svg> (optional)"
 }`;
@@ -1167,23 +1228,68 @@ Return ONLY valid JSON matching this structure:
           ).length,
           siteComplexity: signals?.siteComplexity || "minimal",
         },
+        visualDna:
+          signals?.fontFaceCss ||
+          signals?.loadedFonts?.length ||
+          signals?.computedStyles?.length ||
+          signals?.componentBlueprints?.length ||
+          signals?.gradients?.length ||
+          signals?.surfaceBands?.length ||
+          sectionScreenshotDataUrl ||
+          contrastBandScreenshotDataUrl
+            ? {
+                fontFaceCss: signals?.fontFaceCss || undefined,
+                loadedFonts: signals?.loadedFonts,
+                sectionScreenshotDataUrl,
+                contrastBandScreenshotDataUrl,
+                measuredRecipes: signals?.computedStyles,
+                gradients: signals?.gradients,
+                surfaceBands: signals?.surfaceBands,
+                radiusScale: signals?.radiusScale,
+                spacingRhythm: signals?.spacingRhythm,
+                componentBlueprints: signals?.componentBlueprints,
+                areaWeightedPalette: signals?.areaWeightedPalette,
+              }
+            : undefined,
       },
       rules: mappedRules,
-      components: (ai.components ?? []).map((c) => ({
-        name: c.name,
-        slug: slugify(c.name),
-        category: c.category,
-        description: c.description,
-        status: "stable" as const,
-        framework: "react" as const,
-        importPath: "",
-        propsSchema: [],
-        usageDo: c.usageDo,
-        usageDont: c.usageDont,
-        a11yRequirements: c.a11yRequirements,
-        tokenKeys: c.tokenKeys,
-        exampleCode: "",
-      })),
+      components: (ai.components ?? []).map((c) => {
+        // Attach real measured blueprint fallback if Gemini left exampleCode blank
+        let code = (c.exampleCode || "").trim();
+        if (!code && signals?.componentBlueprints?.length) {
+          const lower = c.name.toLowerCase();
+          const matchedBp = signals.componentBlueprints.find(
+            (bp) =>
+              (lower.includes("primary") && bp.role === "primary_cta") ||
+              (lower.includes("secondary") && bp.role === "secondary_cta") ||
+              (lower.includes("button") && bp.role === "primary_cta") ||
+              ((lower.includes("pill") || lower.includes("badge")) &&
+                bp.role === "announcement_pill") ||
+              (lower.includes("card") && bp.role === "card") ||
+              ((lower.includes("nav") || lower.includes("header")) &&
+                bp.role === "header") ||
+              (lower.includes("input") && bp.role === "input")
+          );
+          if (matchedBp) {
+            code = `<!-- ${matchedBp.label} | ${matchedBp.cssSummary}${matchedBp.hoverSummary ? ` | :hover ${matchedBp.hoverSummary}` : ""} -->\n${matchedBp.htmlSnippet}`;
+          }
+        }
+        return {
+          name: c.name,
+          slug: slugify(c.name),
+          category: c.category,
+          description: c.description,
+          status: "stable" as const,
+          framework: "html" as const,
+          importPath: "",
+          propsSchema: [],
+          usageDo: c.usageDo,
+          usageDont: c.usageDont,
+          a11yRequirements: c.a11yRequirements,
+          tokenKeys: c.tokenKeys,
+          exampleCode: code,
+        };
+      }),
       assets,
       exemplars: [
         {

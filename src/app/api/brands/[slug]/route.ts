@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { ensureSeeded } from "@/db/seed";
 import {
@@ -186,6 +187,13 @@ export async function DELETE(
   const ok = deleteBrand(slug);
   if (!ok) {
     return NextResponse.json({ error: "Brand not found" }, { status: 404 });
+  }
+  try {
+    revalidatePath("/");
+    revalidatePath(`/studio/${slug}`);
+    revalidatePath(`/portal/${slug}`);
+  } catch {
+    // Ignore when invoked directly in unit tests outside Next.js request context
   }
   return NextResponse.json({ deleted: true });
 }
