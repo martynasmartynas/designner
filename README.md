@@ -21,3 +21,13 @@
 | **Qontext** | Challenge partner & problem framing—inspiring a living, structured, agent-consumable Brand OS that turns scattered context into reliable AI execution. |
 | **F13 (Espresso API)** | Powers the **On-Brand SVG Generator** inside the Brand Book, producing crisp custom vector marks, icons, and illustrations grounded in each brand's exact palette and visual direction. |
 | **Tavily** | Powers website onboarding intake via `/extract` (clean rendered page markdown, images, and favicons—even on anti-bot/JS-heavy sites) and domain-scoped `/search` (automatically discovering brand guidelines, product, and pricing pages). |
+
+---
+
+## Required API Accounts (`.env.local`)
+
+To enable all features, create accounts and add keys to `.env.local`:
+
+- **`GEMINI_API_KEY`** *(Google AI Studio)* — required for brand synthesis, preview generation, and visual verification.
+- **`TAVILY_API_KEY`** *(Tavily account)* — required for website extraction and domain brand-page discovery during onboarding.
+- **`ESPRESSO_API_KEY`** *(F13 account)* — required for generating on-brand SVGs in the Brand Book.
